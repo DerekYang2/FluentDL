@@ -3,15 +3,15 @@ using System.Text.Json.Serialization;
 
 namespace FluentDL.Cli.Protocol;
 
-/// <summary>Stdin JSON payload sent by Hydrate Player's Wishlist External Actions.</summary>
-public sealed record WishlistInputPayload
+/// <summary>Stdin JSON payload for batch track downloads.</summary>
+public sealed record DownloadBatchPayload
 {
     public int ProtocolVersion { get; init; } = 1;
     public string ActionId { get; init; } = string.Empty;
     public string ActionName { get; init; } = string.Empty;
     public string Scope { get; init; } = "all";
     public IReadOnlyList<string> MusicFolders { get; init; } = [];
-    public IReadOnlyList<WishlistItem> Items { get; init; } = [];
+    public IReadOnlyList<DownloadTrackItem> Items { get; init; } = [];
 
     private static readonly JsonSerializerOptions ReadOptions = new(JsonSerializerDefaults.Web)
     {
@@ -20,20 +20,20 @@ public sealed record WishlistInputPayload
         ReadCommentHandling = JsonCommentHandling.Skip,
     };
 
-    public static WishlistInputPayload Parse(string json)
+    public static DownloadBatchPayload Parse(string json)
     {
         if (string.IsNullOrWhiteSpace(json))
             throw new InvalidDataException("Stdin JSON payload is empty.");
 
-        var payload = JsonSerializer.Deserialize<WishlistInputPayload>(json, ReadOptions)
+        var payload = JsonSerializer.Deserialize<DownloadBatchPayload>(json, ReadOptions)
             ?? throw new InvalidDataException("Stdin JSON payload could not be parsed.");
 
         return payload;
     }
 }
 
-/// <summary>A single Wishlist item inside the Hydrate stdin payload.</summary>
-public sealed record WishlistItem
+/// <summary>A single track item inside the download stdin payload.</summary>
+public sealed record DownloadTrackItem
 {
     public long Id { get; init; }
     public string Title { get; init; } = string.Empty;
@@ -53,7 +53,7 @@ public sealed record WishlistItem
     public long? LocalTrackId { get; init; }
 }
 
-/// <summary>Single-line JSONL event written to stdout for Hydrate Player.</summary>
+/// <summary>Single-line JSONL progress event written to stdout.</summary>
 public sealed record ProtocolEvent
 {
     [JsonPropertyName("type")]

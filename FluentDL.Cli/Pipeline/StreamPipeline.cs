@@ -12,7 +12,7 @@ public sealed record StreamExecutionResult(
     bool NoSourcesConnected = false);
 
 /// <summary>
-/// Implements Hydrate Player's <c>streamProviders</c> v1 pipeline for both <c>preview</c> and <c>smartShuffle</c> modes.
+/// Implements the <c>stream</c> v1 pipeline for both <c>preview</c> and <c>smartShuffle</c> modes.
 /// All diagnostics are written strictly to stderr; callers emit a single compact JSON line to stdout.
 /// </summary>
 public sealed class StreamPipeline
@@ -144,9 +144,9 @@ public sealed class StreamPipeline
 
         var seed = BuildSeed(request);
         var hasValidId =
-            WishlistDownloadPipeline.TrySanitizeNativeId(request.TidalId, out _)
-            || WishlistDownloadPipeline.TrySanitizeNativeId(request.DeezerId, out _)
-            || WishlistDownloadPipeline.TrySanitizeNativeId(request.QobuzId, out _)
+            DownloadPipeline.TrySanitizeNativeId(request.TidalId, out _)
+            || DownloadPipeline.TrySanitizeNativeId(request.DeezerId, out _)
+            || DownloadPipeline.TrySanitizeNativeId(request.QobuzId, out _)
             || YtDlpStreamHelper.TrySanitizeVideoId(request.VideoId, out _);
 
         if (string.IsNullOrWhiteSpace(seed.Title)
@@ -249,7 +249,7 @@ public sealed class StreamPipeline
         var rawNativeId = GetNativeId(request, backend.Id);
         if (!string.IsNullOrWhiteSpace(rawNativeId))
         {
-            if (!WishlistDownloadPipeline.TrySanitizeNativeId(rawNativeId, out var nativeId))
+            if (!DownloadPipeline.TrySanitizeNativeId(rawNativeId, out var nativeId))
             {
                 LogDiag($"{backend.DisplayName} ignored invalid native ID.");
             }

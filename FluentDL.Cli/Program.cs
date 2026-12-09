@@ -68,7 +68,7 @@ internal static class Program
             return options.Command switch
             {
                 CliCommandKind.CheckSettings => await RunCheckSettingsAsync(options, stdout, Console.Error),
-                CliCommandKind.WishlistDownload => await RunWishlistDownloadAsync(options, stdout, Console.Error, cts.Token),
+                CliCommandKind.Download => await RunDownloadAsync(options, stdout, Console.Error, cts.Token),
                 CliCommandKind.Stream => await RunStreamAsync(options, writeSingleJson, Console.Error, cts.Token),
                 CliCommandKind.UpdateYtdlp => await RunUpdateYtdlpAsync(options, writeSingleJson, Console.Error, cts.Token),
                 _ => 2,
@@ -82,7 +82,7 @@ internal static class Program
         catch (Exception ex)
         {
             Console.Error.WriteLine($"[fluentdl-cli] Fatal error: {ex.Message}");
-            if (options.Command == CliCommandKind.WishlistDownload)
+            if (options.Command == CliCommandKind.Download)
                 new ProtocolWriter(stdout).RunError(ex.Message);
             else if (options.Command == CliCommandKind.Stream && !wroteOutput)
                 writeSingleJson(StreamResponse.Miss().ToJson());
@@ -128,7 +128,7 @@ internal static class Program
         return 0;
     }
 
-    private static async Task<int> RunWishlistDownloadAsync(
+    private static async Task<int> RunDownloadAsync(
         CliOptions options,
         TextWriter stdout,
         TextWriter stderr,
@@ -142,10 +142,10 @@ internal static class Program
             stdinJson = await stdinReader.ReadToEndAsync(ct);
         }
 
-        WishlistInputPayload payload;
+        DownloadBatchPayload payload;
         try
         {
-            payload = WishlistInputPayload.Parse(stdinJson);
+            payload = DownloadBatchPayload.Parse(stdinJson);
         }
         catch (Exception ex)
         {
@@ -180,7 +180,7 @@ internal static class Program
 
         await using var serviceProvider = FluentDLBackendFactory.BuildServiceProvider(settings, converter);
         var backends = FluentDLBackendFactory.CreateBackends(serviceProvider, options.Sources);
-        var pipeline = new WishlistDownloadPipeline(backends, settings, protocol, stderr);
+        var pipeline = new DownloadPipeline(backends, settings, protocol, stderr);
 
         return await pipeline.ExecuteAsync(payload, options, outputDirectory, settings.WarningHint, ct);
     }

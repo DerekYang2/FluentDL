@@ -7,13 +7,13 @@ namespace FluentDL.Cli.Tests;
 public sealed class CliArgumentsTests
 {
     [Fact]
-    public void WishlistDownload_DefaultsAreApplied()
+    public void Download_DefaultsAreApplied()
     {
-        var result = CliArguments.Parse(["wishlist-download"]);
+        var result = CliArguments.Parse(["download"]);
 
         Assert.True(result.IsSuccess);
         var opt = result.Options!;
-        Assert.Equal(CliCommandKind.WishlistDownload, opt.Command);
+        Assert.Equal(CliCommandKind.Download, opt.Command);
         Assert.Equal([SourceIds.Qobuz, SourceIds.Tidal, SourceIds.Deezer], opt.Sources);
         Assert.Equal(CliQuality.Lossless, opt.Quality);
         Assert.Null(opt.OutputDirectory);
@@ -26,10 +26,10 @@ public sealed class CliArgumentsTests
     }
 
     [Fact]
-    public void WishlistDownload_ParsesAllFlagsAndEqualsSyntax()
+    public void Download_ParsesAllFlagsAndEqualsSyntax()
     {
         var result = CliArguments.Parse([
-            "wishlist-download",
+            "download",
             "--sources", "Deezer, qobuz, youtube, deezer",
             "--quality=mp3",
             "--out", @"D:\Music\Incoming",
@@ -82,7 +82,7 @@ public sealed class CliArgumentsTests
     [Fact]
     public void SubcommandHelp_ReturnsHelpCommand()
     {
-        var result = CliArguments.Parse(["wishlist-download", "--help"]);
+        var result = CliArguments.Parse(["download", "--help"]);
         Assert.True(result.IsSuccess);
         Assert.Equal(CliCommandKind.Help, result.Options!.Command);
     }
@@ -100,10 +100,10 @@ public sealed class CliArgumentsTests
     [
         [Array.Empty<string>()],
         [new[] { "unknown-cmd" }],
-        [new[] { "wishlist-download", "--sources", "spotify" }],
-        [new[] { "wishlist-download", "--quality", "wav" }],
-        [new[] { "wishlist-download", "--out" }],
-        [new[] { "wishlist-download", "--bogus" }],
+        [new[] { "download", "--sources", "spotify" }],
+        [new[] { "download", "--quality", "wav" }],
+        [new[] { "download", "--out" }],
+        [new[] { "download", "--bogus" }],
         [new[] { "check-settings", "--remove-done" }],
     ];
 }

@@ -11,11 +11,11 @@ using FluentDL.Models;
 namespace FluentDL.Cli.Pipeline;
 
 /// <summary>
-/// Orchestrates connecting sources, matching Hydrate Wishlist items across sources (native ID first, then
+/// Orchestrates connecting sources, matching track items across sources (native ID first, then
 /// <c>FindEquivalentAsync</c>), staging downloads, verifying quality, tagging, moving finished files into
-/// the library, fallback on error, and emitting Hydrate JSONL events.
+/// the output directory, fallback on error, and emitting JSONL progress events.
 /// </summary>
-public sealed class WishlistDownloadPipeline
+public sealed class DownloadPipeline
 {
     private const int MaxNativeIdLength = 64;
 
@@ -51,7 +51,7 @@ public sealed class WishlistDownloadPipeline
     private readonly bool _verifyDownloadedFileExists;
     private readonly string? _tempRoot;
 
-    public WishlistDownloadPipeline(
+    public DownloadPipeline(
         IReadOnlyList<ISourceBackend> backends,
         ILocalSettingsService settings,
         ProtocolWriter protocol,
@@ -68,7 +68,7 @@ public sealed class WishlistDownloadPipeline
     }
 
     public async Task<int> ExecuteAsync(
-        WishlistInputPayload payload,
+        DownloadBatchPayload payload,
         CliOptions options,
         string outputDirectory,
         string? settingsHint,
@@ -147,7 +147,7 @@ public sealed class WishlistDownloadPipeline
     }
 
     private async Task ProcessItemAsync(
-        WishlistItem item,
+        DownloadTrackItem item,
         IReadOnlyList<ISourceBackend> connected,
         CliOptions options,
         string outputDirectory,
@@ -170,7 +170,7 @@ public sealed class WishlistDownloadPipeline
             && !hasValidNativeId
             && string.IsNullOrWhiteSpace(seed.Isrc))
         {
-            _protocol.Error(item.Id, "Wishlist item has no title, ISRC, or native track ID.");
+            _protocol.Error(item.Id, "Track item has no title, ISRC, or native track ID.");
             return;
         }
 
@@ -299,7 +299,7 @@ public sealed class WishlistDownloadPipeline
     private readonly record struct DownloadAttemptOutcome(bool Succeeded, string? FailureReason = null);
 
     private async Task<DownloadAttemptOutcome> TryDownloadCandidateAsync(
-        WishlistItem item,
+        DownloadTrackItem item,
         ISourceBackend backend,
         SongSearchObject candidate,
         MatchKind matchKind,
@@ -534,7 +534,7 @@ public sealed class WishlistDownloadPipeline
         return true;
     }
 
-    public static SongSearchObject BuildSeed(WishlistItem item)
+    public static SongSearchObject BuildSeed(DownloadTrackItem item)
     {
         var artists = item.Artists is null
             ? string.Empty
@@ -557,7 +557,7 @@ public sealed class WishlistDownloadPipeline
         };
     }
 
-    private static string? GetNativeId(WishlistItem item, string sourceId) => sourceId switch
+    private static string? GetNativeId(DownloadTrackItem item, string sourceId) => sourceId switch
     {
         SourceIds.Qobuz => item.QobuzId,
         SourceIds.Tidal => item.TidalId,
