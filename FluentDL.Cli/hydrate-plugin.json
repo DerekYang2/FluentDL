@@ -1,0 +1,157 @@
+{
+  "manifestVersion": 1,
+  "name": "FluentDL CLI",
+  "wishlistActions": [
+    {
+      "id": "fluentdl-lossless",
+      "name": "Download with FluentDL",
+      "command": "./fluentdl-cli.exe",
+      "args": [
+        "wishlist-download"
+      ],
+      "scopes": [
+        "all",
+        "selection",
+        "track"
+      ],
+      "enabled": true,
+      "showInHeader": true,
+      "autoRemoveDone": false,
+      "options": [
+        {
+          "key": "sources",
+          "label": "Sources (priority order)",
+          "description": "Tried left to right; stops at the first matching source.",
+          "type": "orderedSelect",
+          "flag": "--sources",
+          "join": ",",
+          "allowEmpty": false,
+          "choices": [
+            { "value": "qobuz", "label": "Qobuz" },
+            { "value": "deezer", "label": "Deezer" },
+            { "value": "tidal", "label": "TIDAL" },
+            { "value": "youtube", "label": "YouTube" }
+          ],
+          "default": ["qobuz", "deezer", "tidal"]
+        },
+        {
+          "key": "quality",
+          "label": "Quality",
+          "type": "select",
+          "flag": "--quality",
+          "choices": [
+            { "value": "lossless", "label": "Lossless FLAC", "description": "Prefer FLAC; skips lossy sources unless allowed below." },
+            { "value": "mp3", "label": "MP3 320 kbps", "description": "Smaller files; works on free accounts." }
+          ],
+          "default": "lossless"
+        },
+        {
+          "key": "allowLossy",
+          "label": "Allow lossy fallback",
+          "description": "Accept MP3/AAC or YouTube when lossless FLAC is unavailable.",
+          "type": "boolean",
+          "flag": "--allow-lossy",
+          "default": false
+        },
+        {
+          "key": "out",
+          "label": "Download folder",
+          "description": "Leave blank to save into your first watched music folder.",
+          "type": "folder",
+          "flag": "--out",
+          "placeholder": "First watched music folder",
+          "default": ""
+        },
+        {
+          "key": "strictIsrc",
+          "label": "Strict ISRC matching only",
+          "description": "Skip title and artist search fallbacks when an ISRC is missing or unavailable.",
+          "type": "boolean",
+          "flag": "--strict-isrc",
+          "default": false
+        }
+      ]
+    }
+  ],
+  "streamProviders": [
+    {
+      "id": "fluentdl-lossless-stream",
+      "name": "FluentDL Lossless",
+      "command": "./fluentdl-cli.exe",
+      "args": [
+        "stream"
+      ],
+      "modes": [
+        "smartShuffle"
+      ],
+      "placement": "beforeYoutube",
+      "timeoutSeconds": 90,
+      "enabled": true,
+      "options": [
+        {
+          "key": "sources",
+          "label": "Sources (priority order)",
+          "description": "Built-in Qobuz already runs before this slot when enabled.",
+          "type": "orderedSelect",
+          "flag": "--sources",
+          "join": ",",
+          "allowEmpty": false,
+          "choices": [
+            { "value": "deezer", "label": "Deezer" },
+            { "value": "tidal", "label": "TIDAL" },
+            { "value": "qobuz", "label": "Qobuz" }
+          ],
+          "default": ["deezer", "tidal"]
+        },
+        {
+          "key": "quality",
+          "label": "Quality",
+          "type": "select",
+          "flag": "--quality",
+          "choices": [
+            { "value": "lossless", "label": "Lossless FLAC (16-bit)" },
+            { "value": "mp3", "label": "MP3" }
+          ],
+          "default": "lossless"
+        },
+        {
+          "key": "allowLossy",
+          "label": "Allow lossy fallback",
+          "description": "Accept MP3/AAC if a source cannot serve FLAC.",
+          "type": "boolean",
+          "flag": "--allow-lossy",
+          "default": false
+        }
+      ]
+    },
+    {
+      "id": "fluentdl-ytdlp-fallback",
+      "name": "YouTube fallback (yt-dlp)",
+      "command": "./fluentdl-cli.exe",
+      "args": [
+        "stream",
+        "--sources",
+        "youtube",
+        "--prefer-ytdlp"
+      ],
+      "modes": [
+        "preview",
+        "smartShuffle"
+      ],
+      "placement": "fallback",
+      "timeoutSeconds": 60,
+      "enabled": false,
+      "options": [
+        {
+          "key": "ytdlp",
+          "label": "Custom yt-dlp.exe path (optional)",
+          "description": "Leave blank to auto-detect yt-dlp from FluentDL settings or PATH.",
+          "type": "text",
+          "flag": "--ytdlp",
+          "placeholder": "Auto-detect yt-dlp.exe",
+          "default": ""
+        }
+      ]
+    }
+  ]
+}

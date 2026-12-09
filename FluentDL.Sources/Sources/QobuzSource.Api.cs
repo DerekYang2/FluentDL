@@ -721,6 +721,13 @@ internal sealed partial class QobuzSource
         return ConvertSongSearchObject(track);
     }
 
+    internal async Task<SongSearchObject?> GetAvailableTrackAsync(string? id, CancellationToken token = default)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return null;
+        var track = await GetCatalogAsync<Track>("track/get?track_id=" + Uri.EscapeDataString(id), token);
+        return IsAvailableConversionTrack(track) ? ConvertSongSearchObject(track!) : null;
+    }
+
     /// <param name="isrc">The ISRC to match by first. ConversionService looks it up for songs that don't carry one.</param>
     public async Task<SongSearchObject?> GetQobuzTrack(SongSearchObject songObj, string? isrc, CancellationToken token = default, ConversionUpdateCallback? callback = null, bool onlyISRC = false)
     {

@@ -730,7 +730,7 @@ internal sealed partial class DeezerSource
         item.ValueKind == JsonValueKind.Object && item.TryGetProperty("artist", out var artist) && artist.ValueKind == JsonValueKind.Object
             ? artist.SafeGetString("name") : null;
 
-    private async Task<SongSearchObject?> GetReadableTrackAsync(string trackId, CancellationToken token)
+    internal async Task<SongSearchObject?> GetReadableTrackAsync(string trackId, CancellationToken token)
     {
         var track = await restClient.FetchJsonElement("track/" + trackId, token);
         return IsReadableTrack(track) ? GetTrackFromJsonElement(track) : null;
