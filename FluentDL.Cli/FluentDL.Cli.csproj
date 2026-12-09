@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>fluentdl-cli</AssemblyName>
+    <RootNamespace>FluentDL.Cli</RootNamespace>
+    <TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Platforms>AnyCPU;x64;arm64</Platforms>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="FluentDL.Cli.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\FluentDL.Core\FluentDL.Core.csproj" />
+    <ProjectReference Include="..\FluentDL.Sources\FluentDL.Sources.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="8.0.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="hydrate-plugin.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- Copy FluentDL's bundled audio-only ffmpeg.exe when present so TIDAL remuxing and audio conversions work out of the box. -->
+  <ItemGroup Condition="Exists('..\FluentDL\Assets\ffmpeg\win-x64\ffmpeg.exe') and '$(Platform)' != 'arm64' and '$(RuntimeIdentifier)' != 'win-arm64'">
+    <Content Include="..\FluentDL\Assets\ffmpeg\win-x64\ffmpeg.exe" Link="Assets\ffmpeg\bin\ffmpeg.exe" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup Condition="Exists('..\FluentDL\Assets\ffmpeg\win-arm64\ffmpeg.exe') and ('$(Platform)' == 'arm64' or '$(RuntimeIdentifier)' == 'win-arm64')">
+    <Content Include="..\FluentDL\Assets\ffmpeg\win-arm64\ffmpeg.exe" Link="Assets\ffmpeg\bin\ffmpeg.exe" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

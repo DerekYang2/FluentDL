@@ -21,6 +21,12 @@ namespace FluentDL.Services.Sources;
 internal sealed partial class DeezerSource
 {
     private const int IsrcTrackDetailLimit = 5;
+    private static readonly TimeSpan MetadataDurationTolerance = TimeSpan.FromSeconds(5);
+    private static readonly Regex SoundtrackSubtitle = new(
+        @"\s*(?:[-–—]\s*|[(（]\s*)(?=[^()（）]*(?:電視劇|电视剧|影視劇|影视剧))[^()（）]*[)）]?\s*$");
+    private static readonly Regex VersionMarker = new(
+        @"\b(?:live|instrumental|karaoke|acoustic|remix|radio edit|remaster(?:ed)?|demo|sped up|slowed)\b|伴奏|現場|现场|演唱會|演唱会",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     public static readonly string baseURL = "https://api.deezer.com";
     private DeezerClient deezerClient = new DeezerClient();
@@ -346,8 +352,11 @@ internal sealed partial class DeezerSource
         }
 
         var artists = song.Artists.Split(", ").ToList();
-        var trackName = PruneTitleSearch(song.Title);
-        var albumName = song.AlbumName;
+        var sourceTitle = SoundtrackSubtitle.Replace(song.Title, "");
+        var trackName = PruneTitleSearch(sourceTitle);
+        var titleKey = PruneTitle(sourceTitle);
+        var albumName = song.AlbumName ?? "";
+        var albumKey = PruneTitle(albumName);
 
         if (artists.Count == 0 && trackName.Length == 0 && albumName.Length == 0) // If no search query
         {
@@ -375,16 +384,12 @@ internal sealed partial class DeezerSource
                     return false;
                 }
 
-                var trackId = track.GetProperty("id").ToString();
-                if (idSet.Add(trackId)) // If the track id is not already in the set
+                if (!IsReadableTrack(track)) continue;
+                var songObj = GetTrackPreview(track);
+                if (songObj.Id.Length > 0 && ArtistsMatch(song.Artists, songObj.Artists) && IsComparableDuration(song, songObj)
+                    && idSet.Add(songObj.Id))
                 {
-                    var songObj = GetTrackPreview(track);
-
-                    // Check if close artist match to add to list
-                    if (FuzzyMatch.AnyArtistMatches(song.Artists, songObj.Artists))
-                    {
-                        songObjList.Add(songObj);
-                    }
+                    songObjList.Add(songObj);
                 }
             }
             return true;
@@ -396,90 +401,56 @@ internal sealed partial class DeezerSource
 
         // Deezer finds nothing for long queries such as a title with a bracketed subtitle in another script
         // ("光年之外 (電影 《Passengers》 中國區主題曲)"), so try the first artist and the main title alone.
-        if (songObjList.Count == 0 && !await AddCandidates(PlainSearchRequest(artists[0], TitleNormalizer.ForSearchQuery(TitleNormalizer.MainTitle(song.Title)))))
+        if (!songObjList.Any(candidate => MatchRank(candidate) > 0)
+            && !await AddCandidates(PlainSearchRequest(artists[0], PruneTitleSearch(TitleNormalizer.MainTitle(sourceTitle)))))
         {
             return null;
         }
 
-        // Pass 1: exact title match, find least edit distance album name
-        SongSearchObject? closeMatchObj = null;
-        int minEditDistance = int.MaxValue;
-        foreach (var songObj in songObjList)
+        // Prefer an exact title, then the closest album. Check the full record before accepting a search result.
+        var ranked = songObjList.Select(candidate => (Track: candidate, Rank: MatchRank(candidate)))
+            .Where(candidate => candidate.Rank > 0)
+            .OrderByDescending(candidate => candidate.Rank)
+            .ThenBy(candidate => FuzzyMatch.LevenshteinDistance(albumKey, PruneTitle(candidate.Track.AlbumName)));
+        foreach (var candidate in ranked.Take(IsrcTrackDetailLimit))
         {
-            if (token.IsCancellationRequested) // Cancel requested, terminate this method
-            {
-                return null;
-            }
+            token.ThrowIfCancellationRequested();
+            var fullTrack = await GetReadableTrackAsync(candidate.Track.Id, token);
+            if (fullTrack == null || !ArtistsMatch(song.Artists, fullTrack.Artists)
+                || !IsComparableDuration(song, fullTrack) || MatchRank(fullTrack) == 0) continue;
 
-            var titlePruned = PruneTitle(trackName);
-            var songObjTitlePruned = PruneTitle(songObj.Title);
-            if (titlePruned.Equals(songObjTitlePruned) || titlePruned.Replace("radioedit", "").Equals(songObjTitlePruned.Replace("radioedit", ""))) // If the title matches without punctuation
-            {
-                if (TextNormalization.PruneFeaturing(albumName).Replace(" ", "").Equals(TextNormalization.PruneFeaturing(songObj.AlbumName).Replace(" ", ""))) // If the album name is exact match
-                {
-                    var fullTrack = await GetReadableTrackAsync(songObj.Id, token);
-                    if (fullTrack != null)
-                    {
-                        callback?.Invoke(StatusLevel.Warning, fullTrack);
-                        return fullTrack;
-                    }
-                }
-
-                var dist = FuzzyMatch.LevenshteinDistance(PruneTitle(albumName), PruneTitle(songObj.AlbumName));
-                if (dist < minEditDistance)
-                {
-                    minEditDistance = dist;
-                    closeMatchObj = songObj;
-                }
-            }
-        }
-
-        if (closeMatchObj != null)
-        {
-            var fullTrack = await GetReadableTrackAsync(closeMatchObj.Id, token);
-            if (fullTrack != null) // If the track was found
-            {
-                callback?.Invoke(StatusLevel.Warning, fullTrack);
-                return fullTrack;
-            }
-        }
-
-        // pass 2: if exact album match, find least edit distance title name
-        minEditDistance = int.MaxValue; // Reset min edit distance
-        foreach (var songObj in songObjList)
-        {
-            if (token.IsCancellationRequested) // Cancel requested, terminate this method
-            {
-                return null;
-            }
-
-            if (PruneTitle(albumName).Equals(PruneTitle(songObj.AlbumName))) // If the album name is exact match
-            {
-                string pruneTargetName = PruneTitle(trackName), pruneName = PruneTitle(songObj.Title);
-                if (pruneName.Contains(pruneTargetName) || pruneTargetName.Contains(pruneName)) // Should at least be substrings
-                {
-                    var dist = FuzzyMatch.LevenshteinDistance(pruneTargetName, pruneName); // Calculate and update min edit dist
-                    if (dist < minEditDistance)
-                    {
-                        minEditDistance = dist;
-                        closeMatchObj = songObj;
-                    }
-                }
-            }
-        }
-
-        if (closeMatchObj != null)
-        {
-            var fullTrack = await GetReadableTrackAsync(closeMatchObj.Id, token);
-            if (fullTrack != null) // If the track was found
-            {
-                callback?.Invoke(StatusLevel.Warning, fullTrack);
-                return fullTrack;
-            }
+            callback?.Invoke(StatusLevel.Warning, fullTrack);
+            return fullTrack;
         }
 
         callback?.Invoke(StatusLevel.Error, song); // No match found
         return null;
+
+        int MatchRank(SongSearchObject candidate)
+        {
+            var candidateTitle = SoundtrackSubtitle.Replace(candidate.Title, "");
+            if (titleKey.Length == 0) return 0;
+            if (titleKey == PruneTitle(candidateTitle)) return 2;
+
+            return albumKey.Length > 0 && albumKey == PruneTitle(candidate.AlbumName)
+                && !VersionMarker.IsMatch(sourceTitle) && !VersionMarker.IsMatch(candidateTitle)
+                && FuzzyMatch.CloseMatch(sourceTitle, candidateTitle) ? 1 : 0;
+        }
+    }
+
+    private static bool IsComparableDuration(SongSearchObject song, SongSearchObject candidate) =>
+        !DurationParser.TryParse(song.Duration, out var expected) || expected <= TimeSpan.Zero
+        || !DurationParser.TryParse(candidate.Duration, out var actual) || actual <= TimeSpan.Zero
+        || (expected - actual).Duration() <= MetadataDurationTolerance;
+
+    private static bool ArtistsMatch(string artists, string otherArtists)
+    {
+        if (FuzzyMatch.AnyArtistMatches(artists, otherArtists)) return true;
+
+        // Punctuation pruning leaves symbol-only artist names such as ¥$ empty.
+        var otherNames = otherArtists.Split(", ", StringSplitOptions.TrimEntries);
+        return artists.Split(", ", StringSplitOptions.TrimEntries).Any(artist => artist.Any(char.IsSymbol)
+            && otherNames.Contains(artist, StringComparer.OrdinalIgnoreCase));
     }
 
     private async Task<SongSearchObject?> SearchIsrcCandidatesAsync(SongSearchObject song, string isrc, CancellationToken token)
@@ -495,7 +466,7 @@ internal sealed partial class DeezerSource
         var matches = data.EnumerateArray()
             .Where(IsReadableTrack)
             .Select(GetTrackPreview)
-            .Where(track => track.Id.Length > 0 && FuzzyMatch.AnyArtistMatches(song.Artists, track.Artists)
+            .Where(track => track.Id.Length > 0 && ArtistsMatch(song.Artists, track.Artists)
                 && PruneTitle(track.Title).Replace("radioedit", "") == title)
             .OrderByDescending(track => FuzzyMatch.IsSubstring(song.AlbumName, track.AlbumName))
             .DistinctBy(track => track.Id)
@@ -759,7 +730,7 @@ internal sealed partial class DeezerSource
         item.ValueKind == JsonValueKind.Object && item.TryGetProperty("artist", out var artist) && artist.ValueKind == JsonValueKind.Object
             ? artist.SafeGetString("name") : null;
 
-    private async Task<SongSearchObject?> GetReadableTrackAsync(string trackId, CancellationToken token)
+    internal async Task<SongSearchObject?> GetReadableTrackAsync(string trackId, CancellationToken token)
     {
         var track = await restClient.FetchJsonElement("track/" + trackId, token);
         return IsReadableTrack(track) ? GetTrackFromJsonElement(track) : null;

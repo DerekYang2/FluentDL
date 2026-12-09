@@ -8,6 +8,11 @@ FluentDL.Characterization.Tests/obj/
 FluentDL.Characterization.Tests/bin/
 FluentDL.Sources/obj/
 FluentDL.Sources/bin/
+FluentDL.Cli/obj/
+FluentDL.Cli/bin/
+FluentDL.Cli.Tests/obj/
+FluentDL.Cli.Tests/bin/
+FluentDL.Cli.Tests/TestResults/
 FluentDL.Characterization.Tests/TestResults/
 FluentDL.Characterization.Tests/Baselines/*.actual.json
 /.vs/CopilotSnapshots/
