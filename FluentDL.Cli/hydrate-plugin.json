@@ -7,7 +7,7 @@
       "name": "Download with FluentDL",
       "command": "./fluentdl-cli.exe",
       "args": [
-        "wishlist-download"
+        "download"
       ],
       "scopes": [
         "all",

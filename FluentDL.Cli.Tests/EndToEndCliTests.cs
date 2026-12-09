@@ -71,7 +71,7 @@ public sealed class EndToEndCliTests : IDisposable
     [Fact]
     public async Task BadArguments_ExitsWithCode2AndEmptyStdout()
     {
-        var (exitCode, stdoutBytes, stderrBytes) = await RunCliAsync(["wishlist-download", "--not-a-real-flag"]);
+        var (exitCode, stdoutBytes, stderrBytes) = await RunCliAsync(["download", "--not-a-real-flag"]);
 
         Assert.Equal(2, exitCode);
         Assert.Empty(stdoutBytes);
@@ -90,7 +90,7 @@ public sealed class EndToEndCliTests : IDisposable
         AssertNoUtf8Bom(stdoutBytes);
         Assert.Empty(stderrBytes);
         var text = StrictUtf8NoBom.GetString(stdoutBytes);
-        Assert.Contains("wishlist-download", text);
+        Assert.Contains("download", text);
         Assert.Contains("--allow-lossy", text);
         Assert.Contains("--include-owned", text);
     }
@@ -128,7 +128,7 @@ public sealed class EndToEndCliTests : IDisposable
     }
 
     [Fact]
-    public async Task WishlistDownload_EmitsPureUtf8NoBomJsonlAndExitsZero()
+    public async Task Download_EmitsPureUtf8NoBomJsonlAndExitsZero()
     {
         var settingsFile = Path.Combine(_tempDir, "EmptySettings.json");
         await File.WriteAllTextAsync(settingsFile, "{}");
@@ -160,7 +160,7 @@ public sealed class EndToEndCliTests : IDisposable
             """;
 
         var (exitCode, stdoutBytes, _) = await RunCliAsync(
-            ["wishlist-download", "--sources", "youtube", "--dry-run", "--remove-done", "--settings", settingsFile],
+            ["download", "--sources", "youtube", "--dry-run", "--remove-done", "--settings", settingsFile],
             stdinText: stdinJson);
 
         Assert.Equal(0, exitCode);
@@ -193,9 +193,9 @@ public sealed class EndToEndCliTests : IDisposable
     }
 
     [Fact]
-    public async Task WishlistDownload_InvalidStdinJson_ExitsWithCode2AndEmitsJsonlError()
+    public async Task Download_InvalidStdinJson_ExitsWithCode2AndEmitsJsonlError()
     {
-        var (exitCode, stdoutBytes, _) = await RunCliAsync(["wishlist-download"], stdinText: "{not valid json");
+        var (exitCode, stdoutBytes, _) = await RunCliAsync(["download"], stdinText: "{not valid json");
 
         Assert.Equal(2, exitCode);
         AssertNoUtf8Bom(stdoutBytes);

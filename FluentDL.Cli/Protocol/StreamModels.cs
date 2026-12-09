@@ -34,7 +34,7 @@ public sealed class FlexibleStringJsonConverter : JsonConverter<string?>
     }
 }
 
-/// <summary>Stdin JSON payload sent by Hydrate Player's <c>streamProviders</c> v1 protocol.</summary>
+/// <summary>Stdin JSON payload for the <c>stream</c> v1 protocol.</summary>
 public sealed record StreamRequest
 {
     public int ProtocolVersion { get; init; } = 1;
@@ -77,7 +77,7 @@ public sealed record StreamRequest
 }
 
 /// <summary>
-/// Single-line compact JSON response written to stdout for Hydrate Player's <c>streamProviders</c> v1 protocol.
+/// Single-line compact JSON response written to stdout for the <c>stream</c> v1 protocol.
 /// </summary>
 public sealed record StreamResponse
 {
@@ -137,7 +137,7 @@ public sealed record StreamResponse
         };
 
     /// <summary>
-    /// Serializes to the exact single-line JSON shape expected by Hydrate Player.
+    /// Serializes to the compact single-line JSON response shape.
     /// </summary>
     public string ToJson()
     {

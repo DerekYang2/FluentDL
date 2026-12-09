@@ -7,7 +7,7 @@ namespace FluentDL.Cli.Tests;
 public sealed class ProtocolTests
 {
     [Fact]
-    public void StdinPayload_DeserializesHydrateWishlistFormat()
+    public void StdinPayload_DeserializesBatchDownloadFormat()
     {
         const string json = """
             {
@@ -39,7 +39,7 @@ public sealed class ProtocolTests
             }
             """;
 
-        var payload = WishlistInputPayload.Parse(json);
+        var payload = DownloadBatchPayload.Parse(json);
 
         Assert.Equal(1, payload.ProtocolVersion);
         Assert.Equal("fluentdl-lossless", payload.ActionId);
@@ -66,7 +66,7 @@ public sealed class ProtocolTests
     }
 
     [Fact]
-    public void ProtocolWriter_EmitsExactHydrateJsonlFields()
+    public void ProtocolWriter_EmitsExpectedJsonlFields()
     {
         using var sw = new StringWriter();
         var writer = new ProtocolWriter(sw);

@@ -92,8 +92,8 @@ public static class FluentDLBackendFactory
         if (quality == CliQuality.Mp3)
             return DownloadQuality.Mp3;
 
-        // Cap Smart Shuffle stream downloads to 16-bit CD-quality FLAC (Qobuz format 6)
-        // to keep transfers fast and within Hydrate's maxBytes buffer budget.
+        // Cap stream downloads to 16-bit CD-quality FLAC (Qobuz format 6)
+        // to keep transfers fast and within the caller's maxBytes buffer budget.
         if (preferCdLossless)
             return DownloadQuality.Lossless;
 

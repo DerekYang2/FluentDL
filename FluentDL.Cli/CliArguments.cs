@@ -5,7 +5,7 @@ namespace FluentDL.Cli;
 public enum CliCommandKind
 {
     Help,
-    WishlistDownload,
+    Download,
     CheckSettings,
     Stream,
     UpdateYtdlp,
@@ -61,26 +61,25 @@ public static class CliArguments
     };
 
     public static string HelpText => """
-        fluentdl-cli - Headless FluentDL plugin for Hydrate Player (Wishlist Actions & Stream Providers)
+        fluentdl-cli - Headless command-line interface for FluentDL
 
         Usage:
-          fluentdl-cli wishlist-download [options]
+          fluentdl-cli download [options]
           fluentdl-cli stream [options]
           fluentdl-cli check-settings [--settings <path>]
           fluentdl-cli update-ytdlp [--ytdlp <path>] [--settings <path>]
           fluentdl-cli --help
 
         Commands:
-          wishlist-download   Read Hydrate Wishlist JSON from stdin, match and download tracks,
+          download            Read a JSON track list from stdin, match and download tracks,
                               and stream JSONL progress events to stdout.
-          stream              Implement Hydrate Player's streamProviders v1 protocol (smartShuffle
-                              and preview modes), reading one JSON request from stdin and writing
-                              a single compact JSON response line to stdout.
+          stream              Resolve a stream URL or staged audio file from a JSON request on stdin
+                              and write a single compact JSON response line to stdout.
           check-settings      Report where FluentDL settings are loaded from and which sources
                               have credentials configured (booleans only, no secrets).
           update-ytdlp        Locate yt-dlp.exe and run self-update (-U), emitting a JSON report.
 
-        Options for wishlist-download:
+        Options for download:
           --sources <list>    Comma-separated source order (default: qobuz,tidal,deezer).
                               Supported: qobuz, tidal, deezer, youtube
           --quality <mode>    Download quality: lossless or mp3 (default: lossless).
@@ -89,7 +88,7 @@ public static class CliArguments
           --settings <path>   Explicit FluentDL LocalSettings.json or Settings Export JSON path.
           --remove-done       Set "remove": true on done events (omitted otherwise; always false during --dry-run).
           --strict-isrc       Match tracks by ISRC only when resolving across sources.
-          --include-owned     Download items even when marked owned in the Wishlist payload.
+          --include-owned     Download items even when marked owned in the input payload.
           --dry-run           Resolve matches without downloading files.
           -h, --help          Show this help text.
 
@@ -114,7 +113,7 @@ public static class CliArguments
     public static CliParseResult Parse(string[] args)
     {
         if (args.Length == 0)
-            return new CliParseResult(null, "Missing command. Use 'wishlist-download', 'stream', 'check-settings', 'update-ytdlp', or '--help'.");
+            return new CliParseResult(null, "Missing command. Use 'download', 'stream', 'check-settings', 'update-ytdlp', or '--help'.");
 
         var first = args[0].Trim();
         if (IsHelpToken(first))
@@ -123,8 +122,8 @@ public static class CliArguments
         if (string.Equals(first, "check-settings", StringComparison.OrdinalIgnoreCase))
             return ParseCheckSettings(args[1..]);
 
-        if (string.Equals(first, "wishlist-download", StringComparison.OrdinalIgnoreCase))
-            return ParseWishlistDownload(args[1..]);
+        if (string.Equals(first, "download", StringComparison.OrdinalIgnoreCase))
+            return ParseDownload(args[1..]);
 
         if (string.Equals(first, "stream", StringComparison.OrdinalIgnoreCase))
             return ParseStream(args[1..]);
@@ -132,7 +131,7 @@ public static class CliArguments
         if (string.Equals(first, "update-ytdlp", StringComparison.OrdinalIgnoreCase))
             return ParseUpdateYtdlp(args[1..]);
 
-        return new CliParseResult(null, $"Unknown command '{first}'. Use 'wishlist-download', 'stream', 'check-settings', 'update-ytdlp', or '--help'.");
+        return new CliParseResult(null, $"Unknown command '{first}'. Use 'download', 'stream', 'check-settings', 'update-ytdlp', or '--help'.");
     }
 
     private static CliParseResult ParseCheckSettings(string[] args)
@@ -167,7 +166,7 @@ public static class CliArguments
             null);
     }
 
-    private static CliParseResult ParseWishlistDownload(string[] args)
+    private static CliParseResult ParseDownload(string[] args)
     {
         IReadOnlyList<string> sources = DefaultSources;
         var quality = CliQuality.Lossless;
@@ -256,12 +255,12 @@ public static class CliArguments
                 continue;
             }
 
-            return new CliParseResult(null, $"Unknown option '{token}' for wishlist-download.");
+            return new CliParseResult(null, $"Unknown option '{token}' for download.");
         }
 
         return new CliParseResult(
             new CliOptions(
-                Command: CliCommandKind.WishlistDownload,
+                Command: CliCommandKind.Download,
                 Sources: sources,
                 Quality: quality,
                 OutputDirectory: outputDirectory,

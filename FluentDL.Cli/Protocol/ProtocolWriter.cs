@@ -5,7 +5,7 @@ using System.Text.Json.Serialization;
 namespace FluentDL.Cli.Protocol;
 
 /// <summary>
-/// Thread-safe JSONL writer for Hydrate Player's Wishlist External Actions stdout protocol.
+/// Thread-safe JSONL writer for batch download progress events on stdout.
 /// Writes one compact JSON object per line and flushes immediately.
 /// </summary>
 public sealed class ProtocolWriter

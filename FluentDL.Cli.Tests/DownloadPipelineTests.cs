@@ -9,7 +9,7 @@ using Xunit;
 
 namespace FluentDL.Cli.Tests;
 
-public sealed class WishlistDownloadPipelineTests
+public sealed class DownloadPipelineTests
 {
     private static CliOptions MakeOptions(
         IReadOnlyList<string>? sources = null,
@@ -20,7 +20,7 @@ public sealed class WishlistDownloadPipelineTests
         bool allowLossy = false,
         bool includeOwned = false) =>
         new(
-            Command: CliCommandKind.WishlistDownload,
+            Command: CliCommandKind.Download,
             Sources: sources ?? [SourceIds.Qobuz, SourceIds.Tidal, SourceIds.Deezer],
             Quality: quality,
             OutputDirectory: @"C:\Music",
@@ -65,11 +65,11 @@ public sealed class WishlistDownloadPipelineTests
             },
         };
 
-        var payload = new WishlistInputPayload
+        var payload = new DownloadBatchPayload
         {
             Items =
             [
-                new WishlistItem
+                new DownloadTrackItem
                 {
                     Id = 7,
                     Title = "Digital Love",
@@ -84,7 +84,7 @@ public sealed class WishlistDownloadPipelineTests
 
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
-        var pipeline = new WishlistDownloadPipeline(
+        var pipeline = new DownloadPipeline(
             [qobuz],
             CliSettingsService.CreateInMemory(),
             new ProtocolWriter(stdout),
@@ -139,11 +139,11 @@ public sealed class WishlistDownloadPipelineTests
 
         var deezer = new StubSourceBackend(SourceIds.Deezer, "Deezer");
 
-        var payload = new WishlistInputPayload
+        var payload = new DownloadBatchPayload
         {
             Items =
             [
-                new WishlistItem
+                new DownloadTrackItem
                 {
                     Id = 10,
                     Title = "Ho Hey",
@@ -159,7 +159,7 @@ public sealed class WishlistDownloadPipelineTests
 
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
-        var pipeline = new WishlistDownloadPipeline(
+        var pipeline = new DownloadPipeline(
             [qobuz, deezer],
             CliSettingsService.CreateInMemory(),
             new ProtocolWriter(stdout),
@@ -215,11 +215,11 @@ public sealed class WishlistDownloadPipelineTests
             OnDownload = (_, pathNoExt, _, _, _) => Task.FromResult(pathNoExt + ".flac"),
         };
 
-        var payload = new WishlistInputPayload
+        var payload = new DownloadBatchPayload
         {
             Items =
             [
-                new WishlistItem
+                new DownloadTrackItem
                 {
                     Id = 55,
                     Title = "Ho Hey",
@@ -232,7 +232,7 @@ public sealed class WishlistDownloadPipelineTests
 
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
-        var pipeline = new WishlistDownloadPipeline(
+        var pipeline = new DownloadPipeline(
             [qobuz, deezer],
             CliSettingsService.CreateInMemory(),
             new ProtocolWriter(stdout),
@@ -277,14 +277,14 @@ public sealed class WishlistDownloadPipelineTests
             },
         };
 
-        var payload = new WishlistInputPayload
+        var payload = new DownloadBatchPayload
         {
-            Items = [new WishlistItem { Id = 88, Title = "Around the World", Artists = ["Daft Punk"] }],
+            Items = [new DownloadTrackItem { Id = 88, Title = "Around the World", Artists = ["Daft Punk"] }],
         };
 
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
-        var pipeline = new WishlistDownloadPipeline(
+        var pipeline = new DownloadPipeline(
             [qobuz],
             CliSettingsService.CreateInMemory(),
             new ProtocolWriter(stdout),
@@ -316,14 +316,14 @@ public sealed class WishlistDownloadPipelineTests
         var qobuz = new StubSourceBackend(SourceIds.Qobuz, "Qobuz");
         var deezer = new StubSourceBackend(SourceIds.Deezer, "Deezer");
 
-        var payload = new WishlistInputPayload
+        var payload = new DownloadBatchPayload
         {
-            Items = [new WishlistItem { Id = 99, Title = "Nonexistent Song", Artists = ["Nobody"] }],
+            Items = [new DownloadTrackItem { Id = 99, Title = "Nonexistent Song", Artists = ["Nobody"] }],
         };
 
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
-        var pipeline = new WishlistDownloadPipeline(
+        var pipeline = new DownloadPipeline(
             [qobuz, deezer],
             CliSettingsService.CreateInMemory(),
             new ProtocolWriter(stdout),
@@ -350,14 +350,14 @@ public sealed class WishlistDownloadPipelineTests
     {
         var qobuz = new StubSourceBackend(SourceIds.Qobuz, "Qobuz") { Connected = false, ConnectDiagnostic = "No token" };
 
-        var payload = new WishlistInputPayload
+        var payload = new DownloadBatchPayload
         {
-            Items = [new WishlistItem { Id = 1, Title = "Song", Artists = ["Artist"] }],
+            Items = [new DownloadTrackItem { Id = 1, Title = "Song", Artists = ["Artist"] }],
         };
 
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
-        var pipeline = new WishlistDownloadPipeline(
+        var pipeline = new DownloadPipeline(
             [qobuz],
             CliSettingsService.CreateInMemory(),
             new ProtocolWriter(stdout),
@@ -400,18 +400,18 @@ public sealed class WishlistDownloadPipelineTests
             },
         };
 
-        var payload = new WishlistInputPayload
+        var payload = new DownloadBatchPayload
         {
             Items =
             [
-                new WishlistItem { Id = 1, Title = "First", Artists = ["Artist"] },
-                new WishlistItem { Id = 2, Title = "Second", Artists = ["Artist"] },
+                new DownloadTrackItem { Id = 1, Title = "First", Artists = ["Artist"] },
+                new DownloadTrackItem { Id = 2, Title = "Second", Artists = ["Artist"] },
             ],
         };
 
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
-        var pipeline = new WishlistDownloadPipeline(
+        var pipeline = new DownloadPipeline(
             [qobuz],
             CliSettingsService.CreateInMemory(),
             new ProtocolWriter(stdout),
@@ -459,18 +459,18 @@ public sealed class WishlistDownloadPipelineTests
             OnDownload = (_, pathNoExt, _, _, _) => Task.FromResult(pathNoExt + ".flac"),
         };
 
-        var payload = new WishlistInputPayload
+        var payload = new DownloadBatchPayload
         {
             Items =
             [
-                new WishlistItem { Id = 1, Title = "First Track", Artists = ["Artist"], TidalId = "999" },
-                new WishlistItem { Id = 2, Title = "Second Track", Artists = ["Artist"] },
+                new DownloadTrackItem { Id = 1, Title = "First Track", Artists = ["Artist"], TidalId = "999" },
+                new DownloadTrackItem { Id = 2, Title = "Second Track", Artists = ["Artist"] },
             ],
         };
 
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
-        var pipeline = new WishlistDownloadPipeline(
+        var pipeline = new DownloadPipeline(
             [timedOutConnect, timedOutDownload, workingDeezer],
             CliSettingsService.CreateInMemory(),
             new ProtocolWriter(stdout),
@@ -593,14 +593,14 @@ public sealed class WishlistDownloadPipelineTests
                 [CliSettingKeys.SubfolderWildcard] = "\"{artist}/{year} - {album}\"",
             });
 
-            var payload = new WishlistInputPayload
+            var payload = new DownloadBatchPayload
             {
-                Items = [new WishlistItem { Id = 12, Title = "Clean Track", Artists = ["The Band"] }],
+                Items = [new DownloadTrackItem { Id = 12, Title = "Clean Track", Artists = ["The Band"] }],
             };
 
             using var stdout = new StringWriter();
             using var stderr = new StringWriter();
-            var pipeline = new WishlistDownloadPipeline(
+            var pipeline = new DownloadPipeline(
                 [qobuz, tidal, deezer],
                 settings,
                 new ProtocolWriter(stdout),
@@ -674,18 +674,18 @@ public sealed class WishlistDownloadPipelineTests
                 },
             };
 
-            var payload = new WishlistInputPayload
+            var payload = new DownloadBatchPayload
             {
                 Items =
                 [
-                    new WishlistItem { Id = 1, Title = "Owned Song", Artists = ["Daft Punk"], Owned = true },
-                    new WishlistItem { Id = 2, Title = "Voyager", Artists = ["Daft Punk"], Owned = false },
+                    new DownloadTrackItem { Id = 1, Title = "Owned Song", Artists = ["Daft Punk"], Owned = true },
+                    new DownloadTrackItem { Id = 2, Title = "Voyager", Artists = ["Daft Punk"], Owned = false },
                 ],
             };
 
             using var stdout = new StringWriter();
             using var stderr = new StringWriter();
-            var pipeline = new WishlistDownloadPipeline(
+            var pipeline = new DownloadPipeline(
                 [qobuz],
                 CliSettingsService.CreateInMemory(),
                 new ProtocolWriter(stdout),
@@ -722,7 +722,7 @@ public sealed class WishlistDownloadPipelineTests
 
             // With --remove-done and --include-owned: existing file emits remove=true and owned item downloads!
             using var stdout2 = new StringWriter();
-            var pipeline2 = new WishlistDownloadPipeline(
+            var pipeline2 = new DownloadPipeline(
                 [qobuz],
                 CliSettingsService.CreateInMemory(),
                 new ProtocolWriter(stdout2),
@@ -833,14 +833,14 @@ public sealed class WishlistDownloadPipelineTests
                 },
             };
 
-            var payload = new WishlistInputPayload
+            var payload = new DownloadBatchPayload
             {
-                Items = [new WishlistItem { Id = 21, Title = "Hi-Fi Song", Artists = ["Audiophile"] }],
+                Items = [new DownloadTrackItem { Id = 21, Title = "Hi-Fi Song", Artists = ["Audiophile"] }],
             };
 
             using var stdout = new StringWriter();
             using var stderr = new StringWriter();
-            var pipeline = new WishlistDownloadPipeline(
+            var pipeline = new DownloadPipeline(
                 [deezerFree, tidalAac, youtube, qobuzFlac],
                 CliSettingsService.CreateInMemory(),
                 new ProtocolWriter(stdout),
@@ -872,7 +872,7 @@ public sealed class WishlistDownloadPipelineTests
 
             // If all sources only yield lossy without --allow-lossy, error clearly reports why.
             using var stdoutFail = new StringWriter();
-            var pipelineFail = new WishlistDownloadPipeline(
+            var pipelineFail = new DownloadPipeline(
                 [deezerFree],
                 CliSettingsService.CreateInMemory(),
                 new ProtocolWriter(stdoutFail),
@@ -881,7 +881,7 @@ public sealed class WishlistDownloadPipelineTests
                 tempRoot: tempRoot);
 
             await pipelineFail.ExecuteAsync(
-                new WishlistInputPayload { Items = [new WishlistItem { Id = 22, Title = "Lossy Only", Artists = ["Artist"] }] },
+                new DownloadBatchPayload { Items = [new DownloadTrackItem { Id = 22, Title = "Lossy Only", Artists = ["Artist"] }] },
                 MakeOptions(sources: [SourceIds.Deezer], quality: CliQuality.Lossless, allowLossy: false),
                 outputDir,
                 null,
@@ -893,7 +893,7 @@ public sealed class WishlistDownloadPipelineTests
 
             // With --allow-lossy, Deezer MP3 is accepted.
             using var stdoutAllow = new StringWriter();
-            var pipelineAllow = new WishlistDownloadPipeline(
+            var pipelineAllow = new DownloadPipeline(
                 [deezerFree],
                 CliSettingsService.CreateInMemory(),
                 new ProtocolWriter(stdoutAllow),
@@ -902,7 +902,7 @@ public sealed class WishlistDownloadPipelineTests
                 tempRoot: tempRoot);
 
             await pipelineAllow.ExecuteAsync(
-                new WishlistInputPayload { Items = [new WishlistItem { Id = 23, Title = "Allowed Lossy", Artists = ["Artist"] }] },
+                new DownloadBatchPayload { Items = [new DownloadTrackItem { Id = 23, Title = "Allowed Lossy", Artists = ["Artist"] }] },
                 MakeOptions(sources: [SourceIds.Deezer], quality: CliQuality.Lossless, allowLossy: true),
                 outputDir,
                 null,
@@ -914,7 +914,7 @@ public sealed class WishlistDownloadPipelineTests
 
             // When YouTube is explicitly chosen as the sole source, its FLAC transcode is accepted.
             using var stdoutYtOnly = new StringWriter();
-            var pipelineYtOnly = new WishlistDownloadPipeline(
+            var pipelineYtOnly = new DownloadPipeline(
                 [youtube],
                 CliSettingsService.CreateInMemory(),
                 new ProtocolWriter(stdoutYtOnly),
@@ -923,7 +923,7 @@ public sealed class WishlistDownloadPipelineTests
                 tempRoot: tempRoot);
 
             await pipelineYtOnly.ExecuteAsync(
-                new WishlistInputPayload { Items = [new WishlistItem { Id = 24, Title = "YT Only", Artists = ["Artist"] }] },
+                new DownloadBatchPayload { Items = [new DownloadTrackItem { Id = 24, Title = "YT Only", Artists = ["Artist"] }] },
                 MakeOptions(sources: [SourceIds.YouTube], quality: CliQuality.Lossless, allowLossy: false),
                 outputDir,
                 null,
@@ -982,7 +982,7 @@ public sealed class WishlistDownloadPipelineTests
 
         using var stdout1 = new StringWriter();
         using var stderr1 = new StringWriter();
-        var pipeline1 = new WishlistDownloadPipeline(
+        var pipeline1 = new DownloadPipeline(
             [qobuz, deezer],
             CliSettingsService.CreateInMemory(),
             new ProtocolWriter(stdout1),
@@ -990,9 +990,9 @@ public sealed class WishlistDownloadPipelineTests
             verifyDownloadedFileExists: false);
 
         var exit1 = await pipeline1.ExecuteAsync(
-            new WishlistInputPayload
+            new DownloadBatchPayload
             {
-                Items = [new WishlistItem { Id = 30, Title = "Reissued Song", Artists = ["Artist"], QobuzId = "q-dead-1" }],
+                Items = [new DownloadTrackItem { Id = 30, Title = "Reissued Song", Artists = ["Artist"], QobuzId = "q-dead-1" }],
             },
             MakeOptions(sources: [SourceIds.Qobuz, SourceIds.Deezer]),
             @"C:\Music",
@@ -1028,7 +1028,7 @@ public sealed class WishlistDownloadPipelineTests
 
         using var stdout2 = new StringWriter();
         using var stderr2 = new StringWriter();
-        var pipeline2 = new WishlistDownloadPipeline(
+        var pipeline2 = new DownloadPipeline(
             [qobuzDup, deezer],
             CliSettingsService.CreateInMemory(),
             new ProtocolWriter(stdout2),
@@ -1036,9 +1036,9 @@ public sealed class WishlistDownloadPipelineTests
             verifyDownloadedFileExists: false);
 
         var exit2 = await pipeline2.ExecuteAsync(
-            new WishlistInputPayload
+            new DownloadBatchPayload
             {
-                Items = [new WishlistItem { Id = 31, Title = "Dup Song", Artists = ["Artist"], QobuzId = "q-same-id" }],
+                Items = [new DownloadTrackItem { Id = 31, Title = "Dup Song", Artists = ["Artist"], QobuzId = "q-same-id" }],
             },
             MakeOptions(sources: [SourceIds.Qobuz, SourceIds.Deezer]),
             @"C:\Music",
@@ -1055,7 +1055,7 @@ public sealed class WishlistDownloadPipelineTests
     [Fact]
     public async Task BuildSeed_LeavesIdAndSourceEmpty_AndRejectsInvalidNativeIds()
     {
-        var item = new WishlistItem
+        var item = new DownloadTrackItem
         {
             Id = 777,
             Title = "Seed Test",
@@ -1067,13 +1067,13 @@ public sealed class WishlistDownloadPipelineTests
             DeezerId = new string('9', 65),
         };
 
-        var seed = WishlistDownloadPipeline.BuildSeed(item);
+        var seed = DownloadPipeline.BuildSeed(item);
         Assert.Equal(string.Empty, seed.Id);
         Assert.Equal(string.Empty, seed.Source);
-        Assert.False(WishlistDownloadPipeline.TrySanitizeNativeId("../evil", out _));
-        Assert.False(WishlistDownloadPipeline.TrySanitizeNativeId("123?a=b", out _));
-        Assert.False(WishlistDownloadPipeline.TrySanitizeNativeId(new string('a', 65), out _));
-        Assert.True(WishlistDownloadPipeline.TrySanitizeNativeId("track_123-ABC", out var clean));
+        Assert.False(DownloadPipeline.TrySanitizeNativeId("../evil", out _));
+        Assert.False(DownloadPipeline.TrySanitizeNativeId("123?a=b", out _));
+        Assert.False(DownloadPipeline.TrySanitizeNativeId(new string('a', 65), out _));
+        Assert.True(DownloadPipeline.TrySanitizeNativeId("track_123-ABC", out var clean));
         Assert.Equal("track_123-ABC", clean);
 
         var qobuz = new StubSourceBackend(SourceIds.Qobuz, "Qobuz")
@@ -1095,7 +1095,7 @@ public sealed class WishlistDownloadPipelineTests
 
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
-        var pipeline = new WishlistDownloadPipeline(
+        var pipeline = new DownloadPipeline(
             [qobuz],
             CliSettingsService.CreateInMemory(),
             new ProtocolWriter(stdout),
@@ -1103,7 +1103,7 @@ public sealed class WishlistDownloadPipelineTests
             verifyDownloadedFileExists: false);
 
         var exitCode = await pipeline.ExecuteAsync(
-            new WishlistInputPayload { Items = [item] },
+            new DownloadBatchPayload { Items = [item] },
             MakeOptions(sources: [SourceIds.Qobuz]),
             @"C:\Music",
             null,
