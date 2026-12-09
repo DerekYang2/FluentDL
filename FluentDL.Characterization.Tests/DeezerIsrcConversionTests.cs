@@ -138,6 +138,56 @@ public class DeezerIsrcConversionTests
         CollectionAssert.AreEqual(new[] { IsrcLookupPath, "/search", "/track/" + Single.Id }, catalog.Paths);
     }
 
+    [TestMethod]
+    [DataRow("Ghost", "104")]
+    [DataRow("Ghost (Live)", "255")]
+    [DataRow("Ghost (伴奏版)", "255")]
+    public async Task MetadataDoesNotSubstituteADifferentLengthOrVersion(string title, string duration)
+    {
+        var wrong = Single with { TrackTitle = title, Duration = duration, Isrc = "OTHER" };
+        var catalog = new FakeCatalog { Search = [wrong] };
+        var song = Song();
+        song.Title = "Ghost";
+        song.Duration = "255";
+
+        var result = await Source(catalog).FindEquivalentAsync(song, null, CancellationToken.None);
+
+        Assert.AreEqual(MatchKind.NotFound, result.Kind);
+        CollectionAssert.DoesNotContain(catalog.Paths, "/track/" + wrong.Id);
+    }
+
+    [TestMethod]
+    [DataRow("¥$", "FIELD TRIP", "FIELD TRIP")]
+    [DataRow("曾舜晞", "誰把相思命中嵌 - 《七夜雪》電視劇相思繾綣插曲", "誰把相思命中嵌 (電視劇《七夜雪》相思繾綣插曲)")]
+    public async Task MetadataKeepsArtistSymbolsAndIgnoresSoundtrackDescriptions(string artist, string title, string targetTitle)
+    {
+        var candidate = Single with { TrackTitle = targetTitle, TrackArtist = artist, Duration = "208", Isrc = "OTHER" };
+        var catalog = new FakeCatalog { Lookup = Now, Search = [candidate] };
+        var song = Song();
+        song.Artists = artist;
+        song.Title = title;
+        song.Duration = "208";
+
+        var result = await Source(catalog).FindEquivalentAsync(song, Isrc, CancellationToken.None);
+
+        Assert.AreEqual(MatchKind.Close, result.Kind);
+        Assert.AreEqual(candidate.Id, result.Track?.Id);
+    }
+
+    [TestMethod]
+    public async Task MetadataTriesTheNextCandidateWhenTheFirstDetailIsUnreadable()
+    {
+        var wrong = Single with { Readable = false, PreviewReadable = true, Isrc = "OTHER" };
+        var right = Deluxe with { Isrc = "OTHER" };
+        var catalog = new FakeCatalog { Search = [wrong, right] };
+
+        var result = await Source(catalog).FindEquivalentAsync(Song(), null, CancellationToken.None);
+
+        CollectionAssert.Contains(catalog.Paths, "/track/" + wrong.Id);
+        Assert.AreEqual(MatchKind.Close, result.Kind);
+        Assert.AreEqual(right.Id, result.Track?.Id);
+    }
+
     internal static SongSearchObject Song(string albumName = Title) =>
         new() { Title = Title, Artists = Artist + ", Wesley Schultz", AlbumName = albumName, Isrc = Isrc };
 
@@ -145,12 +195,12 @@ public class DeezerIsrcConversionTests
         new(new TidalParsingTests.DictionarySettings([]), null!) { restClient = new RestHelper("https://catalog.test", handler: catalog) };
 
     private sealed record Release(string Id, string AlbumId, string Album, string AlbumArtist, int Rank, bool Readable = true,
-        string Isrc = Isrc, string TrackArtist = Artist, string TrackTitle = Title, bool? PreviewReadable = null)
+        string Isrc = Isrc, string TrackArtist = Artist, string TrackTitle = Title, bool? PreviewReadable = null, string Duration = "0")
     {
-        public object Preview() => new { id = Id, title = TrackTitle, readable = PreviewReadable ?? Readable, rank = Rank,
+        public object Preview() => new { id = Id, title = TrackTitle, readable = PreviewReadable ?? Readable, rank = Rank, duration = Duration,
             artist = new { name = TrackArtist }, album = new { id = AlbumId, title = Album } };
 
-        public object Detail() => new { id = Id, title = TrackTitle, readable = Readable, rank = Rank, isrc = Isrc.ToLowerInvariant(),
+        public object Detail() => new { id = Id, title = TrackTitle, readable = Readable, rank = Rank, isrc = Isrc.ToLowerInvariant(), duration = Duration,
             artist = new { name = TrackArtist }, album = new { id = AlbumId, title = Album } };
     }
 
