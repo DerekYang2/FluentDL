@@ -206,4 +206,48 @@ public sealed class EndToEndCliTests : IDisposable
         Assert.Equal("error", doc.RootElement.GetProperty("type").GetString());
         Assert.Contains("Invalid stdin JSON", doc.RootElement.GetProperty("message").GetString());
     }
+
+    [Fact]
+    public async Task PlaylistsList_WithEmptySettings_ExitsZeroAndEmitsPureUtf8Json()
+    {
+        var settingsFile = Path.Combine(_tempDir, "EmptyPlaylistSettings.json");
+        await File.WriteAllTextAsync(settingsFile, "{}");
+
+        var (exitCode, stdoutBytes, _) = await RunCliAsync(["playlists", "list", "--settings", settingsFile]);
+
+        Assert.Equal(0, exitCode);
+        AssertNoUtf8Bom(stdoutBytes);
+
+        var stdoutText = StrictUtf8NoBom.GetString(stdoutBytes);
+        using var doc = JsonDocument.Parse(stdoutText);
+        var root = doc.RootElement;
+        Assert.True(root.GetProperty("ok").GetBoolean());
+        Assert.Equal(4, root.GetProperty("sources").GetArrayLength());
+        Assert.Equal(0, root.GetProperty("playlists").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task PlaylistsTracks_InvalidUrlViaFlagAndStdinJsonl_ExitsCode2WithStructuredError()
+    {
+        var (flagExit, flagStdout, _) = await RunCliAsync(["playlists", "tracks", "--url", "https://open.spotify.com/track/3n3Ppam7vgaVa1iaRUc9Lp"]);
+        Assert.Equal(2, flagExit);
+        AssertNoUtf8Bom(flagStdout);
+        using (var doc = JsonDocument.Parse(StrictUtf8NoBom.GetString(flagStdout)))
+        {
+            Assert.False(doc.RootElement.GetProperty("ok").GetBoolean());
+            Assert.Contains("playlist", doc.RootElement.GetProperty("error").GetString(), StringComparison.OrdinalIgnoreCase);
+        }
+
+        var (jsonlExit, jsonlStdout, _) = await RunCliAsync(
+            ["playlists", "tracks", "--jsonl"],
+            stdinText: """{"protocolVersion":1,"url":"https://example.com/not-a-playlist"}""");
+        Assert.Equal(2, jsonlExit);
+        AssertNoUtf8Bom(jsonlStdout);
+        var line = Assert.Single(StrictUtf8NoBom.GetString(jsonlStdout).Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries));
+        using (var doc = JsonDocument.Parse(line))
+        {
+            Assert.Equal("error", doc.RootElement.GetProperty("type").GetString());
+            Assert.False(doc.RootElement.GetProperty("ok").GetBoolean());
+        }
+    }
 }

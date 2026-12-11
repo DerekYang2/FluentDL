@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -30,6 +31,7 @@ public static class SettingsSourceKinds
     public const string MsixLocalSettings = "msix-local-settings";
     public const string UnpackagedJson = "unpackaged-json";
     public const string PackagedHive = "packaged-hive";
+    public const string PackagedSideloadHive = "packaged-sideload-hive";
     public const string PackagedDevHive = "packaged-dev-hive";
     public const string None = "none";
 }
@@ -40,7 +42,9 @@ public sealed record CheckSettingsSourcesReport(
     [property: JsonPropertyName("qobuz")] bool Qobuz,
     [property: JsonPropertyName("tidal")] bool Tidal,
     [property: JsonPropertyName("tidalCatalog")] bool TidalCatalog,
-    [property: JsonPropertyName("deezer")] bool Deezer);
+    [property: JsonPropertyName("deezer")] bool Deezer,
+    [property: JsonPropertyName("spotify")] bool Spotify = false,
+    [property: JsonPropertyName("spotifyUser")] bool SpotifyUser = false);
 
 public sealed record CheckSettingsReport(
     [property: JsonPropertyName("loaded")] bool Loaded,
@@ -61,6 +65,7 @@ public sealed record CheckSettingsReport(
 public sealed class CliSettingsService : ILocalSettingsService
 {
     public const string PackagedReleaseFamily = "DerekYang2.FluentDL_qy10v4cp46cw8";
+    public const string PackagedSideloadFamily = "DerekYang2.FluentDL_wy26c2zx0nzdw";
     public const string PackagedDevFamily = "DerekYang2.FluentDL.Dev_qy10v4cp46cw8";
     public const string YoutubeAvailabilityNote = "YouTube requires no account credentials; downloads require FFmpeg or yt-dlp.";
 
@@ -68,8 +73,12 @@ public sealed class CliSettingsService : ILocalSettingsService
     private readonly Dictionary<string, string> _values;
     private readonly string? _initialTidalRefreshToken;
     private readonly string? _initialTidalDownloadSession;
+    private readonly string? _initialSpotifyUserSession;
+    private readonly string? _initialSpotifyRefreshTokenHash;
     private readonly HashSet<string> _warnedRotatedKeys = new(StringComparer.Ordinal);
     private readonly TextWriter? _diagnostics;
+
+    private static readonly byte[] SpotifySessionEntropy = Encoding.UTF8.GetBytes("FluentDL.SpotifyUserSession.v1");
 
     public string SourceKind { get; }
     public string? SourcePath { get; }
@@ -88,6 +97,8 @@ public sealed class CliSettingsService : ILocalSettingsService
         _values[SettingKeys.Overwrite] = "false";
         _initialTidalRefreshToken = ReadDecodedStringUnsafe(_values, SettingKeys.TidalRefreshToken);
         _initialTidalDownloadSession = ReadDecodedStringUnsafe(_values, SettingKeys.TidalDownloadSession);
+        _initialSpotifyUserSession = ReadDecodedStringUnsafe(_values, SettingKeys.SpotifyUserSession);
+        _initialSpotifyRefreshTokenHash = TryHashSpotifyRefreshToken(_initialSpotifyUserSession);
         _diagnostics = diagnostics;
         SourceKind = sourceKind;
         SourcePath = sourcePath;
@@ -118,6 +129,10 @@ public sealed class CliSettingsService : ILocalSettingsService
             new SettingsCandidate(
                 SettingsSourceKinds.PackagedHive,
                 Path.Combine(root, "Packages", PackagedReleaseFamily, "Settings", "settings.dat"),
+                IsHive: true),
+            new SettingsCandidate(
+                SettingsSourceKinds.PackagedSideloadHive,
+                Path.Combine(root, "Packages", PackagedSideloadFamily, "Settings", "settings.dat"),
                 IsHive: true),
             new SettingsCandidate(
                 SettingsSourceKinds.PackagedDevHive,
@@ -182,7 +197,8 @@ public sealed class CliSettingsService : ILocalSettingsService
         TextWriter? diagnostics)
     {
         string? hint = null;
-        CliSettingsService? firstReadableWithoutCredentials = null;
+        CliSettingsService? bestCandidate = null;
+        var bestScore = -1;
         var hiveReader = readHive ?? (path => WinRtSettingsHiveReader.ReadAllStrings(path));
 
         foreach (var candidate in candidates)
@@ -197,10 +213,12 @@ public sealed class CliSettingsService : ILocalSettingsService
                     : ReadJsonFile(candidate.Path);
 
                 var loaded = new CliSettingsService(values, candidate.Kind, candidate.Path, warningHint: null, diagnostics: diagnostics);
-                if (HasAnySourceCredentials(values))
-                    return loaded;
-
-                firstReadableWithoutCredentials ??= loaded;
+                var score = ScoreSourceCredentials(values);
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    bestCandidate = loaded;
+                }
             }
             catch (SettingsHiveLockedException ex)
             {
@@ -216,14 +234,14 @@ public sealed class CliSettingsService : ILocalSettingsService
             }
         }
 
-        if (firstReadableWithoutCredentials is not null)
+        if (bestCandidate is not null)
         {
-            return hint is null
-                ? firstReadableWithoutCredentials
+            return bestScore > 0 || hint is null
+                ? bestCandidate
                 : new CliSettingsService(
-                    firstReadableWithoutCredentials._values,
-                    firstReadableWithoutCredentials.SourceKind,
-                    firstReadableWithoutCredentials.SourcePath,
+                    bestCandidate._values,
+                    bestCandidate.SourceKind,
+                    bestCandidate.SourcePath,
                     warningHint: hint,
                     diagnostics: diagnostics);
         }
@@ -232,24 +250,32 @@ public sealed class CliSettingsService : ILocalSettingsService
         return new CliSettingsService([], SettingsSourceKinds.None, null, hint, diagnostics: diagnostics);
     }
 
-    internal static bool HasAnySourceCredentials(IReadOnlyDictionary<string, string> values)
+    internal static bool HasAnySourceCredentials(IReadOnlyDictionary<string, string> values) =>
+        ScoreSourceCredentials(values) > 0;
+
+    private static int ScoreSourceCredentials(IReadOnlyDictionary<string, string> values)
     {
         bool HasNonEmpty(string key) =>
             values.TryGetValue(key, out var raw)
             && !string.IsNullOrWhiteSpace(DecodeSetting<string>(raw));
 
+        var score = 0;
         if (HasNonEmpty(SettingKeys.QobuzId) && HasNonEmpty(SettingKeys.QobuzToken))
-            return true;
+            score += 4;
         if (HasNonEmpty(SettingKeys.TidalDownloadSession))
-            return true;
-        if (HasNonEmpty(SettingKeys.TidalRefreshToken))
-            return true;
-        if (HasNonEmpty(SettingKeys.TidalClientId) && HasNonEmpty(SettingKeys.TidalClientSecret))
-            return true;
+            score += 4;
+        else if (HasNonEmpty(SettingKeys.TidalRefreshToken))
+            score += 3;
+        else if (HasNonEmpty(SettingKeys.TidalClientId) && HasNonEmpty(SettingKeys.TidalClientSecret))
+            score += 2;
         if (HasNonEmpty(SettingKeys.DeezerArl))
-            return true;
+            score += 4;
+        if (HasNonEmpty(SettingKeys.SpotifyUserSession))
+            score += 2;
+        if (HasNonEmpty(SettingKeys.SpotifyClientId) && HasNonEmpty(SettingKeys.SpotifyClientSecret))
+            score += 1;
 
-        return false;
+        return score;
     }
 
     public static Dictionary<string, string> ReadJsonFile(string path)
@@ -335,6 +361,27 @@ public sealed class CliSettingsService : ILocalSettingsService
                     rotationWarning = "[fluentdl-cli] Warning: TIDAL rotated its session token in memory only (CLI settings are read-only). If TIDAL sign-in stops working, sign in again in FluentDL.";
                 }
             }
+            else if (string.Equals(key, SettingKeys.SpotifyUserSession, StringComparison.Ordinal))
+            {
+                var updated = DecodeSetting<string>(serialized);
+                var hadInitial = !string.IsNullOrWhiteSpace(_initialSpotifyUserSession);
+                if (hadInitial && !string.Equals(updated, _initialSpotifyUserSession, StringComparison.Ordinal))
+                {
+                    if (string.IsNullOrWhiteSpace(updated))
+                    {
+                        if (_warnedRotatedKeys.Add(key))
+                            rotationWarning = "[fluentdl-cli] Warning: Spotify cleared its user session in memory only (CLI settings are read-only). If Spotify playlist access stops working, sign in again in FluentDL.";
+                    }
+                    else
+                    {
+                        var updatedHash = TryHashSpotifyRefreshToken(updated);
+                        var refreshRotated = _initialSpotifyRefreshTokenHash is null
+                            || !string.Equals(updatedHash, _initialSpotifyRefreshTokenHash, StringComparison.Ordinal);
+                        if (refreshRotated && _warnedRotatedKeys.Add(key))
+                            rotationWarning = "[fluentdl-cli] Warning: Spotify rotated its user session in memory only (CLI settings are read-only). If Spotify playlist access stops working, sign in again in FluentDL.";
+                    }
+                }
+            }
         }
 
         if (rotationWarning is not null)
@@ -390,6 +437,12 @@ public sealed class CliSettingsService : ILocalSettingsService
         var deezerArl = await ReadSettingAsync<string>(SettingKeys.DeezerArl);
         var hasDeezer = !string.IsNullOrWhiteSpace(deezerArl);
 
+        var spotifyClientId = await ReadSettingAsync<string>(SettingKeys.SpotifyClientId);
+        var spotifyClientSecret = await ReadSettingAsync<string>(SettingKeys.SpotifyClientSecret);
+        var spotifyUserSession = await ReadSettingAsync<string>(SettingKeys.SpotifyUserSession);
+        var hasSpotify = !string.IsNullOrWhiteSpace(spotifyClientId) && !string.IsNullOrWhiteSpace(spotifyClientSecret);
+        var hasSpotifyUser = hasSpotify && !string.IsNullOrWhiteSpace(spotifyUserSession);
+
         var useYtdlp = await ReadSettingAsync<bool>(SettingKeys.UseYtdlp);
         var youtubeAvailable = ffmpegAvailable || useYtdlp;
 
@@ -405,7 +458,9 @@ public sealed class CliSettingsService : ILocalSettingsService
                 Qobuz: hasQobuz,
                 Tidal: hasTidalCredentials,
                 TidalCatalog: hasTidalCatalog,
-                Deezer: hasDeezer),
+                Deezer: hasDeezer,
+                Spotify: hasSpotify,
+                SpotifyUser: hasSpotifyUser),
             YoutubeAvailable: youtubeAvailable,
             YoutubeNote: YoutubeAvailabilityNote,
             HasDownloadDirectory: hasDownloadDir,
@@ -474,9 +529,42 @@ public sealed class CliSettingsService : ILocalSettingsService
             ? DecodeSetting<string>(raw)
             : null;
 
+    private static string? TryHashSpotifyRefreshToken(string? protectedBase64)
+    {
+        if (string.IsNullOrWhiteSpace(protectedBase64) || !OperatingSystem.IsWindows())
+            return null;
+
+        try
+        {
+            var bytes = ProtectedData.Unprotect(Convert.FromBase64String(protectedBase64), SpotifySessionEntropy, DataProtectionScope.CurrentUser);
+            try
+            {
+                using var doc = JsonDocument.Parse(bytes);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object
+                    && doc.RootElement.TryGetProperty("RefreshToken", out var tokenEl)
+                    && tokenEl.ValueKind == JsonValueKind.String
+                    && tokenEl.GetString() is { Length: > 0 } token)
+                {
+                    return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+                }
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(bytes);
+            }
+        }
+        catch
+        {
+            // Ignore unreadable or non-DPAPI values.
+        }
+
+        return null;
+    }
+
     public static bool IsFluentDlPackageFamily(string? familyName) =>
         !string.IsNullOrWhiteSpace(familyName)
         && (string.Equals(familyName, PackagedReleaseFamily, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(familyName, PackagedSideloadFamily, StringComparison.OrdinalIgnoreCase)
             || string.Equals(familyName, PackagedDevFamily, StringComparison.OrdinalIgnoreCase));
 
     public static string? GetCurrentPackageFamilyName()

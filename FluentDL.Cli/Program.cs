@@ -57,6 +57,7 @@ internal static class Program
         Console.CancelKeyPress += cancelHandler;
 
         var wroteOutput = false;
+        PlaylistProtocolWriter? activePlaylistJsonl = null;
         Action<string> writeSingleJson = line =>
         {
             wroteOutput = true;
@@ -71,6 +72,13 @@ internal static class Program
                 CliCommandKind.Download => await RunDownloadAsync(options, stdout, Console.Error, cts.Token),
                 CliCommandKind.Stream => await RunStreamAsync(options, writeSingleJson, Console.Error, cts.Token),
                 CliCommandKind.UpdateYtdlp => await RunUpdateYtdlpAsync(options, writeSingleJson, Console.Error, cts.Token),
+                CliCommandKind.PlaylistsList => await RunPlaylistsListAsync(options, writeSingleJson, Console.Error, cts.Token),
+                CliCommandKind.PlaylistsTracks => await RunPlaylistsTracksAsync(
+                    options,
+                    options.JsonLines ? (activePlaylistJsonl = new PlaylistProtocolWriter(stdout)) : null,
+                    writeSingleJson,
+                    Console.Error,
+                    cts.Token),
                 _ => 2,
             };
         }
@@ -88,6 +96,20 @@ internal static class Program
                 writeSingleJson(StreamResponse.Miss().ToJson());
             else if (options.Command == CliCommandKind.UpdateYtdlp && !wroteOutput)
                 writeSingleJson(new UpdateYtdlpReport(Updated: false, AlreadyLatest: false, Path: null, Version: null, Output: ex.Message, Error: ex.Message).ToJson());
+            else if (options.Command == CliCommandKind.PlaylistsList && !wroteOutput)
+                writeSingleJson(new PlaylistListResponse { Ok = false, Error = ex.Message }.ToJson());
+            else if (options.Command == CliCommandKind.PlaylistsTracks)
+            {
+                if (options.JsonLines)
+                {
+                    if (activePlaylistJsonl?.TerminalWritten != true)
+                        (activePlaylistJsonl ?? new PlaylistProtocolWriter(stdout)).Error(ex.Message);
+                }
+                else if (!wroteOutput)
+                {
+                    writeSingleJson(PlaylistTracksResponse.Failure(ex.Message).ToJson());
+                }
+            }
             return 1;
         }
         finally
@@ -112,7 +134,7 @@ internal static class Program
                 Source: SettingsSourceKinds.None,
                 Path: options.SettingsPath,
                 Hint: ex.Message,
-                Sources: new CheckSettingsSourcesReport(Qobuz: false, Tidal: false, TidalCatalog: false, Deezer: false),
+                Sources: new CheckSettingsSourcesReport(Qobuz: false, Tidal: false, TidalCatalog: false, Deezer: false, Spotify: false, SpotifyUser: false),
                 YoutubeAvailable: ffmpegAvailable,
                 YoutubeNote: CliSettingsService.YoutubeAvailabilityNote,
                 HasDownloadDirectory: false,
@@ -317,5 +339,134 @@ internal static class Program
             writeSingleJson(errorReport.ToJson());
             return 1;
         }
+    }
+
+    private static async Task<int> RunPlaylistsListAsync(
+        CliOptions options,
+        Action<string> writeSingleJson,
+        TextWriter stderr,
+        CancellationToken ct)
+    {
+        CliSettingsService settings;
+        try
+        {
+            settings = CliSettingsService.Load(options.SettingsPath, diagnostics: stderr);
+        }
+        catch (Exception ex)
+        {
+            stderr.WriteLine($"[fluentdl-cli] {ex.Message}");
+            writeSingleJson(new PlaylistListResponse { Ok = false, Error = ex.Message }.ToJson());
+            return 1;
+        }
+
+        var converter = new CliAudioConverter();
+        SourceServices.Configure(settings, converter);
+
+        PlaylistListResponse response;
+        await using (var serviceProvider = FluentDLBackendFactory.BuildServiceProvider(settings, converter))
+        {
+            var backends = FluentDLPlaylistBackendFactory.CreateBackends(serviceProvider);
+            var pipeline = new PlaylistPipeline(backends, stderr);
+            response = await pipeline.ListOwnedAsync(options.Sources, settings.WarningHint, ct);
+        }
+
+        writeSingleJson(response.ToJson());
+        return response.Ok ? 0 : 1;
+    }
+
+    private static async Task<int> RunPlaylistsTracksAsync(
+        CliOptions options,
+        PlaylistProtocolWriter? jsonlWriter,
+        Action<string> writeSingleJson,
+        TextWriter stderr,
+        CancellationToken ct)
+    {
+        var url = options.PlaylistUrl;
+        var source = options.PlaylistSource;
+        var id = options.PlaylistId;
+        var nameHint = options.PlaylistName;
+
+        if (string.IsNullOrWhiteSpace(url) && string.IsNullOrWhiteSpace(source) && string.IsNullOrWhiteSpace(id))
+        {
+            if (!Console.IsInputRedirected)
+            {
+                const string msg = "Provide --url <url>, --source <source> --id <id>, or pipe a JSON request on stdin.";
+                stderr.WriteLine($"[fluentdl-cli] {msg}");
+                return 2;
+            }
+
+            string stdinJson;
+            using (var stdinReader = new StreamReader(Console.OpenStandardInput(), Utf8NoBom, detectEncodingFromByteOrderMarks: true))
+            {
+                stdinJson = await stdinReader.ReadToEndAsync(ct);
+            }
+
+            PlaylistTracksRequest request;
+            try
+            {
+                request = PlaylistTracksRequest.Parse(stdinJson);
+            }
+            catch (Exception ex)
+            {
+                stderr.WriteLine($"[fluentdl-cli] Invalid stdin JSON: {ex.Message}");
+                if (jsonlWriter is not null)
+                    jsonlWriter.Error($"Invalid stdin JSON: {ex.Message}");
+                else
+                    writeSingleJson(PlaylistTracksResponse.Failure($"Invalid stdin JSON: {ex.Message}").ToJson());
+                return 2;
+            }
+
+            if (request.ProtocolVersion != 1)
+                stderr.WriteLine($"[fluentdl-cli] Warning: unexpected protocolVersion {request.ProtocolVersion}; proceeding with v1 parser.");
+
+            url = request.Url;
+            source = request.Source;
+            id = request.Id;
+            nameHint ??= request.Name;
+        }
+
+        var resolution = PlaylistTargetResolver.Resolve(url, source, id, nameHint);
+        if (!resolution.IsSuccess)
+        {
+            stderr.WriteLine($"[fluentdl-cli] {resolution.Error}");
+            if (jsonlWriter is not null)
+                jsonlWriter.Error(resolution.Error!);
+            else
+                writeSingleJson(PlaylistTracksResponse.Failure(resolution.Error!).ToJson());
+            return 2;
+        }
+
+        CliSettingsService settings;
+        try
+        {
+            settings = CliSettingsService.Load(options.SettingsPath, diagnostics: stderr);
+        }
+        catch (Exception ex)
+        {
+            stderr.WriteLine($"[fluentdl-cli] {ex.Message}");
+            if (jsonlWriter is not null)
+                jsonlWriter.Error(ex.Message);
+            else
+                writeSingleJson(PlaylistTracksResponse.Failure(ex.Message).ToJson());
+            return 1;
+        }
+
+        var converter = new CliAudioConverter();
+        SourceServices.Configure(settings, converter);
+
+        PlaylistReadExecutionResult execution;
+        // Dispose serviceProvider BEFORE writing the final JSON line so disposal exceptions
+        // cannot append a second JSON object to stdout.
+        await using (var serviceProvider = FluentDLBackendFactory.BuildServiceProvider(settings, converter))
+        {
+            var backends = FluentDLPlaylistBackendFactory.CreateBackends(serviceProvider);
+            var pipeline = new PlaylistPipeline(backends, stderr);
+            execution = await pipeline.ReadTracksAsync(resolution.Target!, jsonlWriter, ct);
+        }
+
+        if (jsonlWriter is null)
+            writeSingleJson(execution.Response.ToJson());
+
+        return execution.ExitCode;
     }
 }

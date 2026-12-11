@@ -153,5 +153,27 @@
         }
       ]
     }
+  ],
+  "playlistSources": [
+    {
+      "id": "fluentdl-playlists",
+      "name": "FluentDL Playlists",
+      "command": "./fluentdl-cli.exe",
+      "args": [
+        "playlists",
+        "tracks",
+        "--jsonl"
+      ],
+      "listArgs": [
+        "playlists",
+        "list"
+      ],
+      "capabilities": [
+        "url",
+        "listPlaylists"
+      ],
+      "timeoutSeconds": 180,
+      "enabled": true
+    }
   ]
 }

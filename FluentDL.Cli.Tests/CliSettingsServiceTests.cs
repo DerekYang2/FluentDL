@@ -314,4 +314,66 @@ public sealed class CliSettingsServiceTests : IDisposable
 
         Assert.Null(WinRtSettingsHiveReader.DecodeString(4, [1, 0, 0, 0])); // REG_DWORD ignored
     }
+
+    [Fact]
+    public async Task SideloadPackageFamilyAndSpotifySettings_AreRecognizedWithoutLeakingSecrets()
+    {
+        Assert.True(CliSettingsService.IsFluentDlPackageFamily(CliSettingsService.PackagedSideloadFamily));
+        var candidates = CliSettingsService.DefaultCandidates(@"C:\FakeLocal");
+        Assert.Contains(candidates, c =>
+            c.Kind == SettingsSourceKinds.PackagedSideloadHive
+            && c.Path.Contains(CliSettingsService.PackagedSideloadFamily, StringComparison.OrdinalIgnoreCase));
+
+        var values = new Dictionary<string, string>
+        {
+            [SettingKeys.SpotifyClientId] = "\"secret-spotify-client-id\"",
+            [SettingKeys.SpotifyClientSecret] = "\"secret-spotify-client-secret\"",
+            [SettingKeys.SpotifyUserSession] = "\"secret-spotify-user-session\"",
+        };
+
+        Assert.True(CliSettingsService.HasAnySourceCredentials(values));
+
+        var settings = CliSettingsService.CreateInMemory(values);
+        var report = await settings.BuildCheckReportAsync(ffmpegAvailable: false);
+        var serialized = JsonSerializer.Serialize(report);
+
+        Assert.True(report.Sources.Spotify);
+        Assert.True(report.Sources.SpotifyUser);
+        Assert.DoesNotContain("secret-spotify", serialized, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task SpotifySessionRotation_IgnoresUnsetAndSameRefreshTokenReEncryption()
+    {
+        using var diagEmpty = new StringWriter();
+        var emptySettings = CliSettingsService.CreateInMemory(diagnostics: diagEmpty);
+        await emptySettings.SaveSettingAsync(SettingKeys.SpotifyUserSession, "");
+        Assert.Equal(string.Empty, diagEmpty.ToString());
+
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        var entropy = Encoding.UTF8.GetBytes("FluentDL.SpotifyUserSession.v1");
+        string Protect(string refreshToken)
+        {
+            var raw = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { RefreshToken = refreshToken }));
+            return Convert.ToBase64String(System.Security.Cryptography.ProtectedData.Protect(raw, entropy, System.Security.Cryptography.DataProtectionScope.CurrentUser));
+        }
+
+        using var diag = new StringWriter();
+        var settings = CliSettingsService.CreateInMemory(
+            new Dictionary<string, string> { [SettingKeys.SpotifyUserSession] = JsonSerializer.Serialize(Protect("refresh-v1")) },
+            diagnostics: diag);
+
+        // Fresh DPAPI ciphertext for the exact same refresh token produces no warning.
+        await settings.SaveSettingAsync(SettingKeys.SpotifyUserSession, Protect("refresh-v1"));
+        Assert.Equal(string.Empty, diag.ToString());
+
+        // A rotated refresh token emits a single non-secret warning.
+        await settings.SaveSettingAsync(SettingKeys.SpotifyUserSession, Protect("refresh-v2"));
+        var output = diag.ToString();
+        Assert.Contains("Spotify rotated", output, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("refresh-v1", output, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("refresh-v2", output, StringComparison.OrdinalIgnoreCase);
+    }
 }
