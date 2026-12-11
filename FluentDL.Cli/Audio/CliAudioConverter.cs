@@ -92,7 +92,7 @@ public sealed class CliAudioConverter : IAudioConverter
 
     public async Task ConvertToFlacAsync(string inputPath, string outputPath)
     {
-        await RunAudioTransformAsync(inputPath, outputPath, "-c:a flac -map 0:a:0", deleteOriginal: true);
+        await RunAudioTransformAsync(inputPath, outputPath, "-c:a flac -sample_fmt s16 -map 0:a:0", deleteOriginal: true);
     }
 
     public Task ConvertMp4ToM4aAsync(string inputPath, string outputPath) =>

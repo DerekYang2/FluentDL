@@ -11,6 +11,8 @@ public enum CliCommandKind
     UpdateYtdlp,
     PlaylistsList,
     PlaylistsTracks,
+    Search,
+    Match,
 }
 
 public enum CliQuality
@@ -36,7 +38,15 @@ public sealed record CliOptions(
     string? PlaylistSource = null,
     string? PlaylistId = null,
     string? PlaylistName = null,
-    bool JsonLines = false);
+    bool JsonLines = false,
+    bool TagFromInput = false,
+    string? Query = null,
+    string? Title = null,
+    string? Artist = null,
+    string? Album = null,
+    string? Isrc = null,
+    int? DurationMs = null,
+    int Limit = 10);
 
 public sealed record CliParseResult(CliOptions? Options, string? Error)
 {
@@ -75,6 +85,23 @@ public static class CliArguments
         SourceIds.Deezer,
     };
 
+    public static readonly IReadOnlyList<string> DefaultLookupSources =
+    [
+        SourceIds.Qobuz,
+        SourceIds.Tidal,
+        SourceIds.Deezer,
+        SourceIds.YouTube,
+    ];
+
+    public static readonly IReadOnlySet<string> SupportedLookupSources = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        SourceIds.Spotify,
+        SourceIds.Tidal,
+        SourceIds.Qobuz,
+        SourceIds.Deezer,
+        SourceIds.YouTube,
+    };
+
     public static readonly IReadOnlySet<string> SupportedSources = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         SourceIds.Qobuz,
@@ -89,6 +116,8 @@ public static class CliArguments
         Usage:
           fluentdl-cli download [options]
           fluentdl-cli stream [options]
+          fluentdl-cli search [<query>] [options]
+          fluentdl-cli match [options]
           fluentdl-cli playlists list [options]
           fluentdl-cli playlists tracks [options]
           fluentdl-cli check-settings [--settings <path>]
@@ -100,6 +129,9 @@ public static class CliArguments
                               and stream JSONL progress events to stdout.
           stream              Resolve a stream URL or staged audio file from a JSON request on stdin
                               and write a single compact JSON response line to stdout.
+          search              Search tracks across one or more FluentDL sources and print JSON candidates.
+          match               Match one track (flags) or a batch (JSON on stdin) across every requested
+                              source and print per-source match details, IDs, URLs, and duration deltas.
           playlists list      List owned playlists across signed-in FluentDL accounts as JSON.
           playlists tracks    Fetch all tracks in a public or signed-in playlist (by URL or source + ID,
                               or from a JSON request on stdin) as JSON or streaming JSONL.
@@ -118,6 +150,8 @@ public static class CliArguments
           --strict-isrc       Match tracks by ISRC only when resolving across sources.
           --include-owned     Download items even when marked owned in the input payload.
           --dry-run           Resolve matches without downloading files.
+          --tag-from-input    Override filenames and embedded tags from metadataUrl / catalog IDs / input fields
+                              on any source (enabled automatically for YouTube fallbacks).
           -h, --help          Show this help text.
 
         Options for stream:
@@ -148,6 +182,29 @@ public static class CliArguments
           -h, --help          Show this help text.
           (If neither --url nor --source/--id is passed, reads a JSON request from stdin.)
 
+        Options for search:
+          <query> | --query <q> Free-text search query.
+          --title <t>           Track title filter (uses structured search when combined with --artist/--album).
+          --artist <a>          Artist filter.
+          --album <al>          Album filter.
+          --sources <list>      Comma-separated sources (default: qobuz,tidal,deezer,youtube).
+                                Supported: spotify, tidal, qobuz, deezer, youtube
+          --limit <n>           Maximum results per source (1-50, default: 10).
+          --settings <path>     Explicit FluentDL LocalSettings.json or Settings Export JSON path.
+          -h, --help            Show this help text.
+
+        Options for match:
+          --title <t>           Track title (or pipe JSON track/batch on stdin).
+          --artist <a>          Artist name (or comma-separated artists).
+          --album <al>          Optional album name.
+          --isrc <isrc>         Optional ISRC.
+          --duration-ms <ms>    Optional track duration in milliseconds.
+          --sources <list>      Comma-separated sources to query (default: qobuz,tidal,deezer,youtube).
+                                Supported: spotify, tidal, qobuz, deezer, youtube
+          --strict-isrc         Require ISRC matching on supporting sources.
+          --settings <path>     Explicit FluentDL LocalSettings.json or Settings Export JSON path.
+          -h, --help            Show this help text.
+
         Options for update-ytdlp:
           --ytdlp <path>      Explicit path to yt-dlp.exe (or directory containing it).
           --settings <path>   Explicit FluentDL LocalSettings.json or Settings Export JSON path.
@@ -157,7 +214,7 @@ public static class CliArguments
     public static CliParseResult Parse(string[] args)
     {
         if (args.Length == 0)
-            return new CliParseResult(null, "Missing command. Use 'download', 'stream', 'playlists', 'check-settings', 'update-ytdlp', or '--help'.");
+            return new CliParseResult(null, "Missing command. Use 'download', 'stream', 'search', 'match', 'playlists', 'check-settings', 'update-ytdlp', or '--help'.");
 
         var first = args[0].Trim();
         if (IsHelpToken(first))
@@ -172,13 +229,19 @@ public static class CliArguments
         if (string.Equals(first, "stream", StringComparison.OrdinalIgnoreCase))
             return ParseStream(args[1..]);
 
+        if (string.Equals(first, "search", StringComparison.OrdinalIgnoreCase))
+            return ParseSearch(args[1..]);
+
+        if (string.Equals(first, "match", StringComparison.OrdinalIgnoreCase))
+            return ParseMatch(args[1..]);
+
         if (string.Equals(first, "playlists", StringComparison.OrdinalIgnoreCase))
             return ParsePlaylists(args[1..]);
 
         if (string.Equals(first, "update-ytdlp", StringComparison.OrdinalIgnoreCase))
             return ParseUpdateYtdlp(args[1..]);
 
-        return new CliParseResult(null, $"Unknown command '{first}'. Use 'download', 'stream', 'playlists', 'check-settings', 'update-ytdlp', or '--help'.");
+        return new CliParseResult(null, $"Unknown command '{first}'. Use 'download', 'stream', 'search', 'match', 'playlists', 'check-settings', 'update-ytdlp', or '--help'.");
     }
 
     private static CliParseResult ParseCheckSettings(string[] args)
@@ -224,6 +287,7 @@ public static class CliArguments
         var dryRun = false;
         var allowLossy = false;
         var includeOwned = false;
+        var tagFromInput = false;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -302,6 +366,12 @@ public static class CliArguments
                 continue;
             }
 
+            if (string.Equals(token, "--tag-from-input", StringComparison.OrdinalIgnoreCase))
+            {
+                tagFromInput = true;
+                continue;
+            }
+
             return new CliParseResult(null, $"Unknown option '{token}' for download.");
         }
 
@@ -316,7 +386,8 @@ public static class CliArguments
                 StrictIsrc: strictIsrc,
                 DryRun: dryRun,
                 AllowLossy: allowLossy,
-                IncludeOwned: includeOwned),
+                IncludeOwned: includeOwned,
+                TagFromInput: tagFromInput),
             null);
     }
 
@@ -416,6 +487,246 @@ public static class CliArguments
                 PreferYtdlp: preferYtdlp,
                 YtdlpPath: ytdlpPath),
             null);
+    }
+
+    private static CliParseResult ParseSearch(string[] args)
+    {
+        IReadOnlyList<string> sources = DefaultLookupSources;
+        string? query = null;
+        string? title = null;
+        string? artist = null;
+        string? album = null;
+        string? settingsPath = null;
+        var limit = 10;
+        var endOfOptions = false;
+
+        for (var i = 0; i < args.Length; i++)
+        {
+            var token = args[i];
+            if (!endOfOptions && token == "--")
+            {
+                endOfOptions = true;
+                continue;
+            }
+
+            if (endOfOptions)
+            {
+                query = string.IsNullOrWhiteSpace(query) ? token : $"{query} {token}";
+                continue;
+            }
+
+            if (IsHelpToken(token))
+                return Success(CliCommandKind.Help);
+
+            if (TryReadValueOption(args, ref i, "--query", out var rawQuery, out var error))
+            {
+                if (error is not null) return new CliParseResult(null, error);
+                query = rawQuery;
+                continue;
+            }
+
+            if (TryReadValueOption(args, ref i, "--title", out var rawTitle, out error))
+            {
+                if (error is not null) return new CliParseResult(null, error);
+                title = rawTitle;
+                continue;
+            }
+
+            if (TryReadValueOption(args, ref i, "--artist", out var rawArtist, out error))
+            {
+                if (error is not null) return new CliParseResult(null, error);
+                artist = rawArtist;
+                continue;
+            }
+
+            if (TryReadValueOption(args, ref i, "--album", out var rawAlbum, out error))
+            {
+                if (error is not null) return new CliParseResult(null, error);
+                album = rawAlbum;
+                continue;
+            }
+
+            if (TryReadValueOption(args, ref i, "--sources", out var rawSources, out error))
+            {
+                if (error is not null) return new CliParseResult(null, error);
+                var parsed = ParseLookupSources(rawSources!);
+                if (parsed.Error is not null) return new CliParseResult(null, parsed.Error);
+                sources = parsed.Sources!;
+                continue;
+            }
+
+            if (TryReadValueOption(args, ref i, "--limit", out var rawLimit, out error))
+            {
+                if (error is not null) return new CliParseResult(null, error);
+                if (!int.TryParse(rawLimit, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var parsedLimit)
+                    || parsedLimit < 1
+                    || parsedLimit > 50)
+                {
+                    return new CliParseResult(null, $"Invalid --limit '{rawLimit}'. Expected an integer between 1 and 50.");
+                }
+                limit = parsedLimit;
+                continue;
+            }
+
+            if (TryReadValueOption(args, ref i, "--settings", out var rawSettings, out error))
+            {
+                if (error is not null) return new CliParseResult(null, error);
+                settingsPath = rawSettings;
+                continue;
+            }
+
+            if (!token.StartsWith('-'))
+            {
+                query = string.IsNullOrWhiteSpace(query) ? token : $"{query} {token}";
+                continue;
+            }
+
+            return new CliParseResult(null, $"Unknown option '{token}' for search.");
+        }
+
+        if (string.IsNullOrWhiteSpace(query)
+            && string.IsNullOrWhiteSpace(title)
+            && string.IsNullOrWhiteSpace(artist)
+            && string.IsNullOrWhiteSpace(album))
+        {
+            return new CliParseResult(null, "Missing search query. Pass a query string or at least one of --title, --artist, or --album.");
+        }
+
+        return new CliParseResult(
+            new CliOptions(
+                Command: CliCommandKind.Search,
+                Sources: sources,
+                Quality: CliQuality.Lossless,
+                OutputDirectory: null,
+                SettingsPath: settingsPath,
+                RemoveDone: false,
+                StrictIsrc: false,
+                DryRun: false,
+                Query: query,
+                Title: title,
+                Artist: artist,
+                Album: album,
+                Limit: limit),
+            null);
+    }
+
+    private static CliParseResult ParseMatch(string[] args)
+    {
+        IReadOnlyList<string> sources = DefaultLookupSources;
+        string? title = null;
+        string? artist = null;
+        string? album = null;
+        string? isrc = null;
+        int? durationMs = null;
+        string? settingsPath = null;
+        var strictIsrc = false;
+
+        for (var i = 0; i < args.Length; i++)
+        {
+            var token = args[i];
+            if (IsHelpToken(token))
+                return Success(CliCommandKind.Help);
+
+            if (TryReadValueOption(args, ref i, "--title", out var rawTitle, out var error))
+            {
+                if (error is not null) return new CliParseResult(null, error);
+                title = rawTitle;
+                continue;
+            }
+
+            if (TryReadValueOption(args, ref i, "--artist", out var rawArtist, out error))
+            {
+                if (error is not null) return new CliParseResult(null, error);
+                artist = rawArtist;
+                continue;
+            }
+
+            if (TryReadValueOption(args, ref i, "--album", out var rawAlbum, out error))
+            {
+                if (error is not null) return new CliParseResult(null, error);
+                album = rawAlbum;
+                continue;
+            }
+
+            if (TryReadValueOption(args, ref i, "--isrc", out var rawIsrc, out error))
+            {
+                if (error is not null) return new CliParseResult(null, error);
+                isrc = rawIsrc;
+                continue;
+            }
+
+            if (TryReadValueOption(args, ref i, "--duration-ms", out var rawDuration, out error))
+            {
+                if (error is not null) return new CliParseResult(null, error);
+                if (!int.TryParse(rawDuration, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var parsedDuration)
+                    || parsedDuration <= 0)
+                {
+                    return new CliParseResult(null, $"Invalid --duration-ms '{rawDuration}'. Expected a positive integer.");
+                }
+                durationMs = parsedDuration;
+                continue;
+            }
+
+            if (TryReadValueOption(args, ref i, "--sources", out var rawSources, out error))
+            {
+                if (error is not null) return new CliParseResult(null, error);
+                var parsed = ParseLookupSources(rawSources!);
+                if (parsed.Error is not null) return new CliParseResult(null, parsed.Error);
+                sources = parsed.Sources!;
+                continue;
+            }
+
+            if (TryReadValueOption(args, ref i, "--settings", out var rawSettings, out error))
+            {
+                if (error is not null) return new CliParseResult(null, error);
+                settingsPath = rawSettings;
+                continue;
+            }
+
+            if (string.Equals(token, "--strict-isrc", StringComparison.OrdinalIgnoreCase))
+            {
+                strictIsrc = true;
+                continue;
+            }
+
+            return new CliParseResult(null, $"Unknown option '{token}' for match.");
+        }
+
+        return new CliParseResult(
+            new CliOptions(
+                Command: CliCommandKind.Match,
+                Sources: sources,
+                Quality: CliQuality.Lossless,
+                OutputDirectory: null,
+                SettingsPath: settingsPath,
+                RemoveDone: false,
+                StrictIsrc: strictIsrc,
+                DryRun: false,
+                Title: title,
+                Artist: artist,
+                Album: album,
+                Isrc: isrc,
+                DurationMs: durationMs),
+            null);
+    }
+
+    private static (IReadOnlyList<string>? Sources, string? Error) ParseLookupSources(string raw)
+    {
+        var list = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var part in raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var normalized = part.ToLowerInvariant();
+            if (!SupportedLookupSources.Contains(normalized))
+                return (null, $"Unsupported source '{part}'. Supported sources: spotify, tidal, qobuz, deezer, youtube.");
+            if (seen.Add(normalized))
+                list.Add(normalized);
+        }
+
+        if (list.Count == 0)
+            return (null, "--sources requires at least one source (spotify, tidal, qobuz, deezer, youtube).");
+
+        return (list, null);
     }
 
     private static CliParseResult ParsePlaylists(string[] args)

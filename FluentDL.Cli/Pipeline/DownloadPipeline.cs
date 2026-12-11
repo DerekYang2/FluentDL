@@ -6,6 +6,7 @@ using FluentDL.Contracts.Sources;
 using FluentDL.Core.Contracts.Services;
 using FluentDL.Core.ReplayGain;
 using FluentDL.Core.Sources;
+using FluentDL.Helpers;
 using FluentDL.Models;
 
 namespace FluentDL.Cli.Pipeline;
@@ -50,6 +51,7 @@ public sealed class DownloadPipeline
     private readonly TextWriter _diagnostics;
     private readonly bool _verifyDownloadedFileExists;
     private readonly string? _tempRoot;
+    private readonly ITrackMetadataTagger? _metadataTagger;
 
     public DownloadPipeline(
         IReadOnlyList<ISourceBackend> backends,
@@ -57,7 +59,8 @@ public sealed class DownloadPipeline
         ProtocolWriter protocol,
         TextWriter diagnostics,
         bool verifyDownloadedFileExists = true,
-        string? tempRoot = null)
+        string? tempRoot = null,
+        ITrackMetadataTagger? metadataTagger = null)
     {
         _backends = backends ?? throw new ArgumentNullException(nameof(backends));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
@@ -65,6 +68,7 @@ public sealed class DownloadPipeline
         _diagnostics = diagnostics ?? throw new ArgumentNullException(nameof(diagnostics));
         _verifyDownloadedFileExists = verifyDownloadedFileExists;
         _tempRoot = tempRoot;
+        _metadataTagger = metadataTagger;
     }
 
     public async Task<int> ExecuteAsync(
@@ -164,7 +168,22 @@ public sealed class DownloadPipeline
         var hasValidNativeId =
             TrySanitizeNativeId(item.QobuzId, out _)
             || TrySanitizeNativeId(item.TidalId, out _)
-            || TrySanitizeNativeId(item.DeezerId, out _);
+            || TrySanitizeNativeId(item.DeezerId, out _)
+            || TrySanitizeNativeId(item.YoutubeId, out _);
+
+        SongSearchObject? resolvedCatalogTrack = null;
+        var catalogTrackChecked = false;
+        if (_metadataTagger is not null
+            && (!string.IsNullOrWhiteSpace(item.MetadataUrl) || !string.IsNullOrWhiteSpace(item.SpotifyId))
+            && (string.IsNullOrWhiteSpace(seed.Title) || string.IsNullOrWhiteSpace(seed.Isrc)))
+        {
+            resolvedCatalogTrack = await _metadataTagger.ResolveCatalogTrackAsync(item, ct);
+            catalogTrackChecked = true;
+            if (resolvedCatalogTrack is not null)
+            {
+                seed = MergeSeedFromCatalog(seed, resolvedCatalogTrack);
+            }
+        }
 
         if (string.IsNullOrWhiteSpace(seed.Title)
             && !hasValidNativeId
@@ -177,10 +196,19 @@ public sealed class DownloadPipeline
         var failureReasons = new List<string>();
         var anyDownloadAttemptFailed = false;
         var attemptCounter = 0;
+        string? existingYoutubeFallbackPath = null;
 
         foreach (var backend in connected)
         {
             ct.ThrowIfCancellationRequested();
+
+            if (IsYouTubeDisallowedForLossless(backend.Id, options, out var ytGateReason))
+            {
+                LogDiag($"[item {item.Id}] {backend.DisplayName} skipped: {ytGateReason}");
+                failureReasons.Add($"{backend.DisplayName}: {ytGateReason}");
+                continue;
+            }
+
             _protocol.Progress(item.Id, $"Matching on {backend.DisplayName}...", 5);
 
             var failedTrackIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -217,7 +245,11 @@ public sealed class DownloadPipeline
                         }
 
                         var nativeOutcome = await TryDownloadCandidateAsync(
-                            item, backend, direct, MatchKind.Exact, options, outputDirectory, stageDir, ++attemptCounter, ct);
+                            item, backend, direct, MatchKind.Exact, options, outputDirectory, stageDir, ++attemptCounter,
+                            resolvedCatalogTrack, catalogTrackChecked,
+                            resolved => { resolvedCatalogTrack = resolved; catalogTrackChecked = true; },
+                            ytPath => existingYoutubeFallbackPath ??= ytPath,
+                            ct);
                         if (nativeOutcome.Succeeded)
                             return;
 
@@ -273,20 +305,31 @@ public sealed class DownloadPipeline
             if (options.DryRun)
             {
                 var summary = FormatTrackSummary(equivalent);
-                var kindLabel = matchKind == MatchKind.Close ? "close" : "exact";
-                var tone = matchKind == MatchKind.Close ? "warning" : "success";
+                var kindLabel = LookupPipeline.MapMatchKind(matchKind);
+                var tone = matchKind == MatchKind.Exact ? "success" : "warning";
                 _protocol.Done(item.Id, $"Matched ({backend.DisplayName} · {kindLabel}): {summary}", path: null, remove: false, tone: tone);
                 return;
             }
 
             var eqOutcome = await TryDownloadCandidateAsync(
-                item, backend, equivalent, matchKind, options, outputDirectory, stageDir, ++attemptCounter, ct);
+                item, backend, equivalent, matchKind, options, outputDirectory, stageDir, ++attemptCounter,
+                resolvedCatalogTrack, catalogTrackChecked,
+                resolved => { resolvedCatalogTrack = resolved; catalogTrackChecked = true; },
+                ytPath => existingYoutubeFallbackPath ??= ytPath,
+                ct);
             if (eqOutcome.Succeeded)
                 return;
 
             anyDownloadAttemptFailed = true;
             if (!string.IsNullOrWhiteSpace(eqOutcome.FailureReason))
                 failureReasons.Add($"{backend.DisplayName}: {eqOutcome.FailureReason}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(existingYoutubeFallbackPath))
+        {
+            LogDiag($"[item {item.Id}] Keeping existing YouTube fallback at '{existingYoutubeFallbackPath}' because no lossless upgrade succeeded.");
+            _protocol.Done(item.Id, "Already on disk (YouTube fallback)", existingYoutubeFallbackPath, remove: false, tone: "muted");
+            return;
         }
 
         var errorMessage = anyDownloadAttemptFailed || failureReasons.Count > 0
@@ -307,6 +350,10 @@ public sealed class DownloadPipeline
         string outputDirectory,
         string? stageDir,
         int attemptNumber,
+        SongSearchObject? cachedCatalogTrack,
+        bool catalogTrackChecked,
+        Action<SongSearchObject?> cacheCatalogTrack,
+        Action<string> noteExistingYoutubeFallback,
         CancellationToken ct)
     {
         string? attemptDir = null;
@@ -315,28 +362,70 @@ public sealed class DownloadPipeline
 
         try
         {
+            if (IsYouTubeDisallowedForLossless(backend.Id, options, out var ytReason))
+            {
+                LogDiag($"[item {item.Id}] {backend.DisplayName} skipped: {ytReason}");
+                return new DownloadAttemptOutcome(false, ytReason);
+            }
+
             var prepared = await backend.PrepareForDownloadAsync(candidate, ct);
+            ResolvedMetadataOverride? metadataOverride = null;
+            if (_metadataTagger?.ShouldOverrideMetadata(backend.Id, item, options.TagFromInput) == true)
+            {
+                if (!catalogTrackChecked)
+                {
+                    cachedCatalogTrack = await _metadataTagger.ResolveCatalogTrackAsync(item, ct);
+                    cacheCatalogTrack(cachedCatalogTrack);
+                    catalogTrackChecked = true;
+                }
+
+                metadataOverride = await _metadataTagger.ResolveMetadataAsync(item, prepared, cachedCatalogTrack, catalogTrackChecked, ct);
+            }
+
+            var pathTrack = metadataOverride?.PathTrack ?? prepared;
             var finalLocationNoExt = await TrackPathBuilder.BuildPathWithoutExtensionAsync(
-                prepared,
+                pathTrack,
                 outputDirectory,
                 _settings,
                 createDirectories: false);
+
+            var isRealLosslessBackend = !string.Equals(backend.Id, SourceIds.YouTube, StringComparison.OrdinalIgnoreCase);
+            string? fallbackLocationNoExt = null;
+            if (_verifyDownloadedFileExists && isRealLosslessBackend && options.Quality == CliQuality.Lossless && _metadataTagger is not null && metadataOverride is null)
+            {
+                // Compute the fallback filename too so upgrading a YouTube fallback with a different track number replaces it cleanly.
+                var fallbackTrack = FallbackMetadataTagger.BuildPathTrack(item, prepared, cachedCatalogTrack);
+                fallbackLocationNoExt = await TrackPathBuilder.BuildPathWithoutExtensionAsync(
+                    fallbackTrack,
+                    outputDirectory,
+                    _settings,
+                    createDirectories: false);
+                if (string.Equals(fallbackLocationNoExt, finalLocationNoExt, StringComparison.OrdinalIgnoreCase))
+                    fallbackLocationNoExt = null;
+            }
 
             if (_verifyDownloadedFileExists)
             {
                 var existingPath = FindExistingAudioFile(finalLocationNoExt);
                 if (existingPath is not null)
                 {
-                    LogDiag($"[item {item.Id}] Skipping download; already on disk at '{existingPath}'.");
-                    _protocol.Done(item.Id, "Already on disk", existingPath, remove: options.RemoveDone ? true : false, tone: "muted");
-                    return new DownloadAttemptOutcome(true);
+                    if (isRealLosslessBackend && options.Quality == CliQuality.Lossless && IsYoutubeFallbackFile(existingPath))
+                    {
+                        noteExistingYoutubeFallback(existingPath);
+                    }
+                    else
+                    {
+                        LogDiag($"[item {item.Id}] Skipping download; already on disk at '{existingPath}'.");
+                        _protocol.Done(item.Id, "Already on disk", existingPath, remove: options.RemoveDone ? true : false, tone: "muted");
+                        return new DownloadAttemptOutcome(true);
+                    }
                 }
-            }
-
-            if (IsYouTubeDisallowedForLossless(backend.Id, options, out var ytReason))
-            {
-                LogDiag($"[item {item.Id}] {backend.DisplayName} skipped: {ytReason}");
-                return new DownloadAttemptOutcome(false, ytReason);
+                else if (fallbackLocationNoExt is not null)
+                {
+                    var fallbackExisting = FindExistingAudioFile(fallbackLocationNoExt);
+                    if (fallbackExisting is not null && IsYoutubeFallbackFile(fallbackExisting))
+                        noteExistingYoutubeFallback(fallbackExisting);
+                }
             }
 
             string downloadLocationNoExt;
@@ -379,7 +468,13 @@ public sealed class DownloadPipeline
 
             ct.ThrowIfCancellationRequested();
             _protocol.Progress(item.Id, $"Tagging ({backend.DisplayName})...", 95);
-            await backend.WriteTagsAsync(stagedPath, prepared, ct);
+            var taggedByOverride = metadataOverride is not null
+                && _metadataTagger is not null
+                && await _metadataTagger.TryWriteTagsAsync(stagedPath, item, prepared, metadataOverride, ct);
+            if (!taggedByOverride)
+            {
+                await backend.WriteTagsAsync(stagedPath, prepared, ct);
+            }
 
             if (_verifyDownloadedFileExists)
             {
@@ -398,15 +493,38 @@ public sealed class DownloadPipeline
                     Directory.CreateDirectory(destinationDir);
 
                 var lateExisting = FindExistingAudioFile(finalLocationNoExt);
-                if (lateExisting is not null)
+                var upgradingPrimary = lateExisting is not null
+                    && isRealLosslessBackend
+                    && options.Quality == CliQuality.Lossless
+                    && IsYoutubeFallbackFile(lateExisting);
+                if (lateExisting is not null && !upgradingPrimary)
                 {
                     LogDiag($"[item {item.Id}] Destination already on disk at '{lateExisting}'; discarding staged file.");
                     _protocol.Done(item.Id, "Already on disk", lateExisting, remove: options.RemoveDone ? true : false, tone: "muted");
                     return new DownloadAttemptOutcome(true);
                 }
 
-                File.Move(stagedPath, finalPath, overwrite: false);
+                // Move FIRST so a move failure can never leave both old and new files deleted.
+                var samePath = lateExisting is not null
+                    && string.Equals(lateExisting, finalPath, StringComparison.OrdinalIgnoreCase);
+                File.Move(stagedPath, finalPath, overwrite: upgradingPrimary && samePath);
                 movedToFinal = true;
+
+                if (upgradingPrimary && !samePath)
+                {
+                    TryDeleteFile(lateExisting!);
+                }
+
+                if (fallbackLocationNoExt is not null)
+                {
+                    var oldFallback = FindExistingAudioFile(fallbackLocationNoExt);
+                    if (oldFallback is not null
+                        && !string.Equals(oldFallback, finalPath, StringComparison.OrdinalIgnoreCase)
+                        && IsYoutubeFallbackFile(oldFallback))
+                    {
+                        TryDeleteFile(oldFallback);
+                    }
+                }
             }
             else
             {
@@ -509,6 +627,33 @@ public sealed class DownloadPipeline
         return null;
     }
 
+    internal static bool IsYoutubeFallbackFile(string filePath)
+    {
+        try
+        {
+            var meta = new MetadataObject(filePath);
+            return SourceCatalog.TryParseTrackLink(meta.Url, out var sourceId, out _)
+                && string.Equals(sourceId, SourceIds.YouTube, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static SongSearchObject MergeSeedFromCatalog(SongSearchObject seed, SongSearchObject catalog) =>
+        new()
+        {
+            Title = !string.IsNullOrWhiteSpace(seed.Title) ? seed.Title : (catalog.Title?.Trim() ?? string.Empty),
+            Artists = !string.IsNullOrWhiteSpace(seed.Artists) ? seed.Artists : (catalog.Artists?.Trim() ?? string.Empty),
+            AlbumName = !string.IsNullOrWhiteSpace(seed.AlbumName) ? seed.AlbumName : (catalog.AlbumName?.Trim() ?? string.Empty),
+            Isrc = !string.IsNullOrWhiteSpace(seed.Isrc) ? seed.Isrc : SongMappingHelper.NullIfBlank(catalog.Isrc),
+            Duration = seed.Duration is not (null or "" or "0") ? seed.Duration : (catalog.Duration ?? "0"),
+            Explicit = seed.Explicit || catalog.Explicit,
+            Source = string.Empty,
+            Id = string.Empty,
+        };
+
     public static bool TrySanitizeNativeId(string? raw, out string sanitized)
     {
         sanitized = string.Empty;
@@ -534,36 +679,23 @@ public sealed class DownloadPipeline
         return true;
     }
 
-    public static SongSearchObject BuildSeed(DownloadTrackItem item)
+    public static SongSearchObject BuildSeed(DownloadTrackItem item) =>
+        SongMappingHelper.BuildSeed(item.Title, item.Artists, item.Album, item.Isrc, item.DurationMs, item.Explicit);
+
+    private static string? GetNativeId(DownloadTrackItem item, string sourceId)
     {
-        var artists = item.Artists is null
-            ? string.Empty
-            : string.Join(", ", item.Artists.Where(a => !string.IsNullOrWhiteSpace(a)).Select(a => a.Trim()));
+        var explicitId = SongMappingHelper.SelectNativeId(sourceId, item.QobuzId, item.TidalId, item.DeezerId, spotifyId: null, item.YoutubeId);
+        if (!string.IsNullOrWhiteSpace(explicitId))
+            return explicitId;
 
-        var durationSeconds = item.DurationMs is > 0
-            ? ((int)Math.Round(item.DurationMs.Value / 1000.0)).ToString(CultureInfo.InvariantCulture)
-            : "0";
-
-        return new SongSearchObject
+        if (SourceCatalog.TryParseTrackLink(item.MetadataUrl, out var urlSource, out var urlTrackId)
+            && string.Equals(urlSource, sourceId, StringComparison.OrdinalIgnoreCase))
         {
-            Title = item.Title?.Trim() ?? string.Empty,
-            Artists = artists,
-            AlbumName = item.Album?.Trim() ?? string.Empty,
-            Isrc = string.IsNullOrWhiteSpace(item.Isrc) ? null : item.Isrc.Trim(),
-            Duration = durationSeconds,
-            Explicit = item.Explicit,
-            Source = string.Empty,
-            Id = string.Empty,
-        };
-    }
+            return urlTrackId;
+        }
 
-    private static string? GetNativeId(DownloadTrackItem item, string sourceId) => sourceId switch
-    {
-        SourceIds.Qobuz => item.QobuzId,
-        SourceIds.Tidal => item.TidalId,
-        SourceIds.Deezer => item.DeezerId,
-        _ => null,
-    };
+        return null;
+    }
 
     private static string FormatTrackSummary(SongSearchObject track)
     {

@@ -96,44 +96,22 @@ public sealed record PlaylistTrackDto
     {
         ArgumentNullException.ThrowIfNull(song);
 
-        var source = NormalizeSource(song.Source, fallbackSource);
-        var sourceId = NullIfBlank(song.Id);
-
-        int? durationMs = null;
-        if (DurationParser.TryParse(song.Duration, out var duration) && duration > TimeSpan.Zero)
-        {
-            var ms = Math.Round(duration.TotalMilliseconds);
-            if (ms > 0 && ms <= int.MaxValue)
-                durationMs = (int)ms;
-        }
-
-        int? trackNumber = null;
-        if (int.TryParse(song.TrackPosition?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var parsedTrackNo)
-            && parsedTrackNo > 0)
-        {
-            trackNumber = parsedTrackNo;
-        }
-
-        var artists = string.IsNullOrWhiteSpace(song.Artists)
-            ? Array.Empty<string>()
-            : song.Artists
-                .Split(", ", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Where(a => !string.IsNullOrWhiteSpace(a))
-                .ToArray();
+        var source = SongMappingHelper.NormalizeSource(song.Source, fallbackSource);
+        var sourceId = SongMappingHelper.NullIfBlank(song.Id);
 
         return new PlaylistTrackDto
         {
             Index = index,
             Title = song.Title?.Trim() ?? string.Empty,
-            Artist = NullIfBlank(song.Artists),
-            Artists = artists,
-            Album = NullIfBlank(song.AlbumName),
-            DurationMs = durationMs,
-            Isrc = NullIfBlank(song.Isrc),
+            Artist = SongMappingHelper.NullIfBlank(song.Artists),
+            Artists = SongMappingHelper.SplitArtists(song.Artists),
+            Album = SongMappingHelper.NullIfBlank(song.AlbumName),
+            DurationMs = SongMappingHelper.ParseDurationMs(song.Duration),
+            Isrc = SongMappingHelper.NullIfBlank(song.Isrc),
             Explicit = song.Explicit,
-            ReleaseDate = NullIfBlank(song.ReleaseDate),
-            TrackNumber = trackNumber,
-            CoverUrl = NormalizeCoverUrl(song.ImageLocation),
+            ReleaseDate = SongMappingHelper.NullIfBlank(song.ReleaseDate),
+            TrackNumber = SongMappingHelper.ParseTrackNumber(song.TrackPosition),
+            CoverUrl = SongMappingHelper.NormalizeCoverUrl(song.ImageLocation),
             Source = source,
             SourceId = sourceId,
             SpotifyId = source == SourceIds.Spotify ? sourceId : null,
@@ -142,32 +120,6 @@ public sealed record PlaylistTrackDto
             QobuzId = source == SourceIds.Qobuz ? sourceId : null,
             YoutubeId = source == SourceIds.YouTube ? sourceId : null,
         };
-    }
-
-    private static string NormalizeSource(string? raw, string fallback)
-    {
-        var value = raw?.Trim();
-        if (string.IsNullOrEmpty(value))
-            return fallback;
-        return value.ToLowerInvariant();
-    }
-
-    private static string? NormalizeCoverUrl(string? raw)
-    {
-        var trimmed = raw?.Trim();
-        if (string.IsNullOrEmpty(trimmed))
-            return null;
-
-        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
-            return null;
-
-        return uri.Scheme is "https" or "http" ? uri.AbsoluteUri : null;
-    }
-
-    private static string? NullIfBlank(string? value)
-    {
-        var trimmed = value?.Trim();
-        return string.IsNullOrEmpty(trimmed) ? null : trimmed;
     }
 }
 

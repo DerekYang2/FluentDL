@@ -69,6 +69,14 @@
           "type": "boolean",
           "flag": "--strict-isrc",
           "default": false
+        },
+        {
+          "key": "dryRun",
+          "label": "Dry run (match only)",
+          "description": "Preview matched sources and tracks without downloading files or removing Wishlist entries.",
+          "type": "boolean",
+          "flag": "--dry-run",
+          "default": false
         }
       ]
     }

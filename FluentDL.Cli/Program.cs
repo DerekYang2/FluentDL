@@ -71,6 +71,8 @@ internal static class Program
                 CliCommandKind.CheckSettings => await RunCheckSettingsAsync(options, stdout, Console.Error),
                 CliCommandKind.Download => await RunDownloadAsync(options, stdout, Console.Error, cts.Token),
                 CliCommandKind.Stream => await RunStreamAsync(options, writeSingleJson, Console.Error, cts.Token),
+                CliCommandKind.Search => await RunSearchAsync(options, writeSingleJson, Console.Error, cts.Token),
+                CliCommandKind.Match => await RunMatchAsync(options, writeSingleJson, Console.Error, cts.Token),
                 CliCommandKind.UpdateYtdlp => await RunUpdateYtdlpAsync(options, writeSingleJson, Console.Error, cts.Token),
                 CliCommandKind.PlaylistsList => await RunPlaylistsListAsync(options, writeSingleJson, Console.Error, cts.Token),
                 CliCommandKind.PlaylistsTracks => await RunPlaylistsTracksAsync(
@@ -94,6 +96,10 @@ internal static class Program
                 new ProtocolWriter(stdout).RunError(ex.Message);
             else if (options.Command == CliCommandKind.Stream && !wroteOutput)
                 writeSingleJson(StreamResponse.Miss().ToJson());
+            else if (options.Command == CliCommandKind.Search && !wroteOutput)
+                writeSingleJson(SearchResponse.Failure(ex.Message).ToJson());
+            else if (options.Command == CliCommandKind.Match && !wroteOutput)
+                writeSingleJson(MatchResponse.Failure(ex.Message).ToJson());
             else if (options.Command == CliCommandKind.UpdateYtdlp && !wroteOutput)
                 writeSingleJson(new UpdateYtdlpReport(Updated: false, AlreadyLatest: false, Path: null, Version: null, Output: ex.Message, Error: ex.Message).ToJson());
             else if (options.Command == CliCommandKind.PlaylistsList && !wroteOutput)
@@ -202,7 +208,8 @@ internal static class Program
 
         await using var serviceProvider = FluentDLBackendFactory.BuildServiceProvider(settings, converter);
         var backends = FluentDLBackendFactory.CreateBackends(serviceProvider, options.Sources);
-        var pipeline = new DownloadPipeline(backends, settings, protocol, stderr);
+        var metadataTagger = new FallbackMetadataTagger(serviceProvider, stderr);
+        var pipeline = new DownloadPipeline(backends, settings, protocol, stderr, metadataTagger: metadataTagger);
 
         return await pipeline.ExecuteAsync(payload, options, outputDirectory, settings.WarningHint, ct);
     }
@@ -468,5 +475,138 @@ internal static class Program
             writeSingleJson(execution.Response.ToJson());
 
         return execution.ExitCode;
+    }
+
+    private static async Task<int> RunSearchAsync(
+        CliOptions options,
+        Action<string> writeSingleJson,
+        TextWriter stderr,
+        CancellationToken ct)
+    {
+        CliSettingsService settings;
+        try
+        {
+            settings = CliSettingsService.Load(options.SettingsPath, diagnostics: stderr);
+        }
+        catch (Exception ex)
+        {
+            stderr.WriteLine($"[fluentdl-cli] {ex.Message}");
+            writeSingleJson(SearchResponse.Failure(ex.Message).ToJson());
+            return 1;
+        }
+
+        var converter = new CliAudioConverter();
+        SourceServices.Configure(settings, converter);
+
+        SearchResponse response;
+        await using (var serviceProvider = FluentDLBackendFactory.BuildServiceProvider(settings, converter))
+        {
+            var backends = FluentDLLookupBackendFactory.CreateBackends(serviceProvider, options.Sources);
+            var pipeline = new LookupPipeline(backends, stderr);
+            response = await pipeline.SearchAsync(
+                options.Query,
+                options.Title,
+                options.Artist,
+                options.Album,
+                options.Limit,
+                settings.WarningHint,
+                ct);
+        }
+
+        writeSingleJson(response.ToJson());
+        return response.Ok ? 0 : 1;
+    }
+
+    private static async Task<int> RunMatchAsync(
+        CliOptions options,
+        Action<string> writeSingleJson,
+        TextWriter stderr,
+        CancellationToken ct)
+    {
+        MatchBatchRequest request;
+        var hasFlags = !string.IsNullOrWhiteSpace(options.Title)
+            || !string.IsNullOrWhiteSpace(options.Artist)
+            || !string.IsNullOrWhiteSpace(options.Album)
+            || !string.IsNullOrWhiteSpace(options.Isrc)
+            || options.DurationMs is not null;
+
+        if (hasFlags)
+        {
+            if (string.IsNullOrWhiteSpace(options.Title) && string.IsNullOrWhiteSpace(options.Isrc))
+            {
+                const string msg = "Provide --title or --isrc when matching via command-line flags.";
+                stderr.WriteLine($"[fluentdl-cli] {msg}");
+                writeSingleJson(MatchResponse.Failure(msg).ToJson());
+                return 2;
+            }
+
+            request = new MatchBatchRequest
+            {
+                Items =
+                [
+                    new MatchTrackInput
+                    {
+                        Title = options.Title?.Trim() ?? string.Empty,
+                        Artist = options.Artist,
+                        Album = options.Album,
+                        Isrc = options.Isrc,
+                        DurationMs = options.DurationMs,
+                    },
+                ],
+            };
+        }
+        else
+        {
+            if (!Console.IsInputRedirected)
+            {
+                const string msg = "Provide track flags (--title/--artist/--isrc) or pipe a JSON track/batch payload on stdin.";
+                stderr.WriteLine($"[fluentdl-cli] {msg}");
+                writeSingleJson(MatchResponse.Failure(msg).ToJson());
+                return 2;
+            }
+
+            string stdinJson;
+            using (var stdinReader = new StreamReader(Console.OpenStandardInput(), Utf8NoBom, detectEncodingFromByteOrderMarks: true))
+            {
+                stdinJson = await stdinReader.ReadToEndAsync(ct);
+            }
+
+            try
+            {
+                request = MatchBatchRequest.Parse(stdinJson);
+            }
+            catch (Exception ex)
+            {
+                stderr.WriteLine($"[fluentdl-cli] Invalid stdin JSON: {ex.Message}");
+                writeSingleJson(MatchResponse.Failure($"Invalid stdin JSON: {ex.Message}").ToJson());
+                return 2;
+            }
+        }
+
+        CliSettingsService settings;
+        try
+        {
+            settings = CliSettingsService.Load(options.SettingsPath, diagnostics: stderr);
+        }
+        catch (Exception ex)
+        {
+            stderr.WriteLine($"[fluentdl-cli] {ex.Message}");
+            writeSingleJson(MatchResponse.Failure(ex.Message).ToJson());
+            return 1;
+        }
+
+        var converter = new CliAudioConverter();
+        SourceServices.Configure(settings, converter);
+
+        MatchResponse response;
+        await using (var serviceProvider = FluentDLBackendFactory.BuildServiceProvider(settings, converter))
+        {
+            var backends = FluentDLLookupBackendFactory.CreateBackends(serviceProvider, options.Sources);
+            var pipeline = new LookupPipeline(backends, stderr);
+            response = await pipeline.MatchAsync(request, options.StrictIsrc, settings.WarningHint, ct);
+        }
+
+        writeSingleJson(response.ToJson());
+        return response.Ok ? 0 : 1;
     }
 }

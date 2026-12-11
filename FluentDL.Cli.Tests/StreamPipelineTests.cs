@@ -1150,6 +1150,7 @@ public sealed class StreamPipelineTests : IDisposable
         Assert.Contains(dlOptions, o => o.GetProperty("key").GetString() == "quality" && o.GetProperty("type").GetString() == "select");
         Assert.Contains(dlOptions, o => o.GetProperty("key").GetString() == "out" && o.GetProperty("type").GetString() == "folder");
         Assert.Contains(dlOptions, o => o.GetProperty("key").GetString() == "strictIsrc" && o.GetProperty("type").GetString() == "boolean");
+        Assert.Contains(dlOptions, o => o.GetProperty("key").GetString() == "dryRun" && o.GetProperty("type").GetString() == "boolean");
 
         // Stream providers present and valid
         var streamProviders = root.GetProperty("streamProviders").EnumerateArray().ToList();
