@@ -175,25 +175,70 @@ internal static class Program
     {
         var protocol = new ProtocolWriter(stdout);
 
-        string stdinJson;
-        using (var stdinReader = new StreamReader(Console.OpenStandardInput(), Utf8NoBom, detectEncodingFromByteOrderMarks: true))
+        DownloadBatchPayload? payload = null;
+        List<ParsedDownloadUrl>? parsedUrls = null;
+
+        if (options.DownloadUrls is { Count: > 0 })
         {
-            stdinJson = await stdinReader.ReadToEndAsync(ct);
+            parsedUrls = new List<ParsedDownloadUrl>(options.DownloadUrls.Count);
+            foreach (var rawUrl in options.DownloadUrls)
+            {
+                if (!DownloadInputResolver.TryParseUrl(rawUrl, out var parsed, out var urlError) || parsed is null)
+                {
+                    var message = urlError ?? $"Unsupported URL '{rawUrl}'.";
+                    protocol.RunError(message);
+                    stderr.WriteLine($"[fluentdl-cli] {message}");
+                    return 2;
+                }
+                parsedUrls.Add(parsed);
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(options.InputFile))
+        {
+            try
+            {
+                payload = await DownloadInputResolver.LoadFromInputFileAsync(options.InputFile, ct);
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or IOException or UnauthorizedAccessException or InvalidDataException or JsonException or ArgumentException or NotSupportedException)
+            {
+                protocol.RunError($"Invalid --input file: {ex.Message}");
+                stderr.WriteLine($"[fluentdl-cli] Invalid --input file: {ex.Message}");
+                return 2;
+            }
+        }
+        else if (DownloadInputResolver.HasTrackMetadataFlags(options))
+        {
+            payload = DownloadInputResolver.BuildFromMetadataFlags(options);
+        }
+        else
+        {
+            if (!Console.IsInputRedirected)
+            {
+                const string message = "Provide a URL, --title/--artist/--isrc, --input <file>, or pipe a JSON batch on stdin. Run 'fluentdl-cli --help' for examples.";
+                protocol.RunError(message);
+                stderr.WriteLine($"[fluentdl-cli] {message}");
+                return 2;
+            }
+
+            string stdinJson;
+            using (var stdinReader = new StreamReader(Console.OpenStandardInput(), Utf8NoBom, detectEncodingFromByteOrderMarks: true))
+            {
+                stdinJson = await stdinReader.ReadToEndAsync(ct);
+            }
+
+            try
+            {
+                payload = DownloadBatchPayload.Parse(stdinJson);
+            }
+            catch (Exception ex)
+            {
+                protocol.RunError($"Invalid stdin JSON: {ex.Message}");
+                stderr.WriteLine($"[fluentdl-cli] Invalid stdin JSON: {ex.Message}");
+                return 2;
+            }
         }
 
-        DownloadBatchPayload payload;
-        try
-        {
-            payload = DownloadBatchPayload.Parse(stdinJson);
-        }
-        catch (Exception ex)
-        {
-            protocol.RunError($"Invalid stdin JSON: {ex.Message}");
-            stderr.WriteLine($"[fluentdl-cli] Invalid stdin JSON: {ex.Message}");
-            return 2;
-        }
-
-        if (payload.ProtocolVersion != 1)
+        if (payload is not null && payload.ProtocolVersion != 1)
             stderr.WriteLine($"[fluentdl-cli] Warning: unexpected protocolVersion {payload.ProtocolVersion}; proceeding with v1 parser.");
 
         CliSettingsService settings;
@@ -212,17 +257,44 @@ internal static class Program
         await converter.InitializeAsync(settings);
         SourceServices.Configure(settings, converter);
 
-        var outputDirectory = await TrackPathBuilder.ResolveOutputDirectoryAsync(
-            options.OutputDirectory,
-            payload.MusicFolders,
-            settings);
+        var effectiveSources = DownloadInputResolver.ResolveEffectiveSources(options, parsedUrls);
+        var effectiveOptions = ReferenceEquals(effectiveSources, options.Sources)
+            ? options
+            : options with { Sources = effectiveSources };
 
         await using var serviceProvider = FluentDLBackendFactory.BuildServiceProvider(settings, converter);
-        var backends = FluentDLBackendFactory.CreateBackends(serviceProvider, options.Sources);
+
+        if (parsedUrls is not null)
+        {
+            var linkBackends = FluentDLPlaylistBackendFactory.CreateBackends(serviceProvider);
+            var playlistPipeline = new PlaylistPipeline(linkBackends, stderr);
+            var (expanded, expandError) = await DownloadInputResolver.ExpandUrlsAsync(
+                parsedUrls,
+                linkBackends,
+                playlistPipeline,
+                protocol,
+                stderr,
+                ct);
+            if (expanded is null || !string.IsNullOrWhiteSpace(expandError))
+            {
+                var message = expandError ?? "Could not resolve download URLs.";
+                protocol.RunError(message);
+                stderr.WriteLine($"[fluentdl-cli] {message}");
+                return 1;
+            }
+            payload = expanded;
+        }
+
+        var outputDirectory = await TrackPathBuilder.ResolveOutputDirectoryAsync(
+            effectiveOptions.OutputDirectory,
+            payload!.MusicFolders,
+            settings);
+
+        var backends = FluentDLBackendFactory.CreateBackends(serviceProvider, effectiveOptions.Sources);
         var metadataTagger = new FallbackMetadataTagger(serviceProvider, stderr);
         var pipeline = new DownloadPipeline(backends, settings, protocol, stderr, metadataTagger: metadataTagger);
 
-        return await pipeline.ExecuteAsync(payload, options, outputDirectory, settings.WarningHint, ct);
+        return await pipeline.ExecuteAsync(payload, effectiveOptions, outputDirectory, settings.WarningHint, ct);
     }
 
     private static async Task<int> RunStreamAsync(

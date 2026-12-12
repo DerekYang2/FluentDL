@@ -53,7 +53,10 @@ public sealed record CliOptions(
     int Limit = 10,
     string? ConfigKey = null,
     string? ConfigValue = null,
-    bool ConfigFromStdin = false);
+    bool ConfigFromStdin = false,
+    IReadOnlyList<string>? DownloadUrls = null,
+    string? InputFile = null,
+    bool ExplicitSources = false);
 
 public sealed record CliParseResult(CliOptions? Options, string? Error)
 {
@@ -121,7 +124,7 @@ public static class CliArguments
         fluentdl-cli - Headless command-line interface for FluentDL
 
         Usage:
-          fluentdl-cli download [options]
+          fluentdl-cli download [<url>...] [options]
           fluentdl-cli stream [options]
           fluentdl-cli search [<query>] [options]
           fluentdl-cli match [options]
@@ -136,8 +139,9 @@ public static class CliArguments
           fluentdl-cli --help
 
         Commands:
-          download            Read a JSON track list from stdin, match and download tracks,
-                              and stream JSONL progress events to stdout.
+          download            Download one or more tracks, albums, or playlists by URL, track flags
+                              (--title/--artist/--isrc), --input <file>, or a JSON batch on stdin,
+                              streaming JSONL progress events to stdout.
           stream              Resolve a stream URL or staged audio file from a JSON request on stdin
                               and write a single compact JSON response line to stdout.
           search              Search tracks across one or more FluentDL sources and print JSON candidates.
@@ -156,6 +160,13 @@ public static class CliArguments
           config show         Print the CLI settings. Secret keys are shown only as true/false.
 
         Options for download:
+          <url>... | --url    One or more Spotify, TIDAL, Qobuz, Deezer, or YouTube track, album, or playlist URLs.
+          --title <t>         Download a single track by title (optionally with --artist, --album, --duration-ms).
+          --artist <a>        Artist name (or comma-separated artists) for --title/--isrc downloads.
+          --album <al>        Optional album name for --title/--isrc downloads.
+          --isrc <isrc>       Download a single track by ISRC (with or without --title).
+          --duration-ms <ms>  Optional duration in milliseconds for --title/--isrc downloads.
+          --input <file>      Read a JSON batch file instead of piping JSON on stdin.
           --sources <list>    Comma-separated source order (default: qobuz,tidal,deezer).
                               Supported: qobuz, tidal, deezer, youtube
           --quality <mode>    Download quality: lossless or mp3 (default: lossless).
@@ -169,6 +180,7 @@ public static class CliArguments
           --tag-from-input    Override filenames and embedded tags from metadataUrl / catalog IDs / input fields
                               on any source (enabled automatically for YouTube fallbacks).
           -h, --help          Show this help text.
+          (If no URL, track flags, or --input file is passed, reads a JSON batch from stdin.)
 
         Options for stream:
           --sources <list>    Comma-separated source order (default: tidal,deezer,qobuz, or youtube
@@ -451,101 +463,192 @@ public static class CliArguments
     private static CliParseResult ParseDownload(string[] args)
     {
         IReadOnlyList<string> sources = DefaultSources;
+        var explicitSources = false;
         var quality = CliQuality.Lossless;
         string? outputDirectory = null;
         string? settingsPath = null;
+        string? inputFile = null;
+        string? title = null;
+        string? artist = null;
+        string? album = null;
+        string? isrc = null;
+        int? durationMs = null;
+        var urls = new List<string>();
         var removeDone = false;
         var strictIsrc = false;
         var dryRun = false;
         var allowLossy = false;
         var includeOwned = false;
         var tagFromInput = false;
+        var endOfOptions = false;
 
         for (var i = 0; i < args.Length; i++)
         {
             var token = args[i];
-            if (IsHelpToken(token))
-                return Success(CliCommandKind.Help);
-
-            if (TryReadValueOption(args, ref i, "--sources", out var rawSources, out var error))
+            if (!endOfOptions)
             {
-                if (error is not null) return new CliParseResult(null, error);
-                var parsed = ParseSources(rawSources!);
-                if (parsed.Error is not null) return new CliParseResult(null, parsed.Error);
-                sources = parsed.Sources!;
-                continue;
-            }
-
-            if (TryReadValueOption(args, ref i, "--quality", out var rawQuality, out error))
-            {
-                if (error is not null) return new CliParseResult(null, error);
-                if (string.Equals(rawQuality, "lossless", StringComparison.OrdinalIgnoreCase))
+                if (token == "--")
                 {
-                    quality = CliQuality.Lossless;
+                    endOfOptions = true;
+                    continue;
                 }
-                else if (string.Equals(rawQuality, "mp3", StringComparison.OrdinalIgnoreCase))
+
+                if (IsHelpToken(token))
+                    return Success(CliCommandKind.Help);
+
+                if (TryReadValueOption(args, ref i, "--sources", out var rawSources, out var error))
                 {
-                    quality = CliQuality.Mp3;
+                    if (error is not null) return new CliParseResult(null, error);
+                    var parsed = ParseSources(rawSources!);
+                    if (parsed.Error is not null) return new CliParseResult(null, parsed.Error);
+                    sources = parsed.Sources!;
+                    explicitSources = true;
+                    continue;
                 }
-                else
+
+                if (TryReadValueOption(args, ref i, "--quality", out var rawQuality, out error))
                 {
-                    return new CliParseResult(null, $"Invalid quality '{rawQuality}'. Expected 'lossless' or 'mp3'.");
+                    if (error is not null) return new CliParseResult(null, error);
+                    if (string.Equals(rawQuality, "lossless", StringComparison.OrdinalIgnoreCase))
+                    {
+                        quality = CliQuality.Lossless;
+                    }
+                    else if (string.Equals(rawQuality, "mp3", StringComparison.OrdinalIgnoreCase))
+                    {
+                        quality = CliQuality.Mp3;
+                    }
+                    else
+                    {
+                        return new CliParseResult(null, $"Invalid quality '{rawQuality}'. Expected 'lossless' or 'mp3'.");
+                    }
+                    continue;
                 }
-                continue;
+
+                if (TryReadValueOption(args, ref i, "--out", out var rawOut, out error))
+                {
+                    if (error is not null) return new CliParseResult(null, error);
+                    outputDirectory = rawOut;
+                    continue;
+                }
+
+                if (TryReadValueOption(args, ref i, "--settings", out var rawSettings, out error))
+                {
+                    if (error is not null) return new CliParseResult(null, error);
+                    settingsPath = rawSettings;
+                    continue;
+                }
+
+                if (TryReadValueOption(args, ref i, "--input", out var rawInput, out error))
+                {
+                    if (error is not null) return new CliParseResult(null, error);
+                    inputFile = rawInput;
+                    continue;
+                }
+
+                if (TryReadValueOption(args, ref i, "--url", out var rawUrl, out error))
+                {
+                    if (error is not null) return new CliParseResult(null, error);
+                    urls.Add(rawUrl!);
+                    continue;
+                }
+
+                if (TryReadValueOption(args, ref i, "--title", out var rawTitle, out error))
+                {
+                    if (error is not null) return new CliParseResult(null, error);
+                    title = rawTitle;
+                    continue;
+                }
+
+                if (TryReadValueOption(args, ref i, "--artist", out var rawArtist, out error))
+                {
+                    if (error is not null) return new CliParseResult(null, error);
+                    artist = string.IsNullOrWhiteSpace(artist) ? rawArtist : $"{artist}, {rawArtist}";
+                    continue;
+                }
+
+                if (TryReadValueOption(args, ref i, "--album", out var rawAlbum, out error))
+                {
+                    if (error is not null) return new CliParseResult(null, error);
+                    album = rawAlbum;
+                    continue;
+                }
+
+                if (TryReadValueOption(args, ref i, "--isrc", out var rawIsrc, out error))
+                {
+                    if (error is not null) return new CliParseResult(null, error);
+                    isrc = rawIsrc;
+                    continue;
+                }
+
+                if (TryReadValueOption(args, ref i, "--duration-ms", out var rawDuration, out error))
+                {
+                    if (error is not null) return new CliParseResult(null, error);
+                    if (!int.TryParse(rawDuration, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var parsedDuration)
+                        || parsedDuration <= 0)
+                    {
+                        return new CliParseResult(null, $"Invalid --duration-ms '{rawDuration}'. Expected a positive integer.");
+                    }
+                    durationMs = parsedDuration;
+                    continue;
+                }
+
+                if (string.Equals(token, "--remove-done", StringComparison.OrdinalIgnoreCase))
+                {
+                    removeDone = true;
+                    continue;
+                }
+
+                if (string.Equals(token, "--strict-isrc", StringComparison.OrdinalIgnoreCase))
+                {
+                    strictIsrc = true;
+                    continue;
+                }
+
+                if (string.Equals(token, "--dry-run", StringComparison.OrdinalIgnoreCase))
+                {
+                    dryRun = true;
+                    continue;
+                }
+
+                if (string.Equals(token, "--allow-lossy", StringComparison.OrdinalIgnoreCase))
+                {
+                    allowLossy = true;
+                    continue;
+                }
+
+                if (string.Equals(token, "--include-owned", StringComparison.OrdinalIgnoreCase))
+                {
+                    includeOwned = true;
+                    continue;
+                }
+
+                if (string.Equals(token, "--tag-from-input", StringComparison.OrdinalIgnoreCase))
+                {
+                    tagFromInput = true;
+                    continue;
+                }
+
+                if (token.StartsWith('-'))
+                    return new CliParseResult(null, $"Unknown option '{token}' for download.");
             }
 
-            if (TryReadValueOption(args, ref i, "--out", out var rawOut, out error))
-            {
-                if (error is not null) return new CliParseResult(null, error);
-                outputDirectory = rawOut;
-                continue;
-            }
-
-            if (TryReadValueOption(args, ref i, "--settings", out var rawSettings, out error))
-            {
-                if (error is not null) return new CliParseResult(null, error);
-                settingsPath = rawSettings;
-                continue;
-            }
-
-            if (string.Equals(token, "--remove-done", StringComparison.OrdinalIgnoreCase))
-            {
-                removeDone = true;
-                continue;
-            }
-
-            if (string.Equals(token, "--strict-isrc", StringComparison.OrdinalIgnoreCase))
-            {
-                strictIsrc = true;
-                continue;
-            }
-
-            if (string.Equals(token, "--dry-run", StringComparison.OrdinalIgnoreCase))
-            {
-                dryRun = true;
-                continue;
-            }
-
-            if (string.Equals(token, "--allow-lossy", StringComparison.OrdinalIgnoreCase))
-            {
-                allowLossy = true;
-                continue;
-            }
-
-            if (string.Equals(token, "--include-owned", StringComparison.OrdinalIgnoreCase))
-            {
-                includeOwned = true;
-                continue;
-            }
-
-            if (string.Equals(token, "--tag-from-input", StringComparison.OrdinalIgnoreCase))
-            {
-                tagFromInput = true;
-                continue;
-            }
-
-            return new CliParseResult(null, $"Unknown option '{token}' for download.");
+            urls.Add(token);
         }
+
+        var hasInputFile = !string.IsNullOrWhiteSpace(inputFile);
+        var hasUrls = urls.Count > 0;
+        var hasMetadata = !string.IsNullOrWhiteSpace(title)
+            || !string.IsNullOrWhiteSpace(artist)
+            || !string.IsNullOrWhiteSpace(album)
+            || !string.IsNullOrWhiteSpace(isrc)
+            || durationMs is not null;
+
+        var modeCount = (hasInputFile ? 1 : 0) + (hasUrls ? 1 : 0) + (hasMetadata ? 1 : 0);
+        if (modeCount > 1)
+            return new CliParseResult(null, "Specify only one input mode for download: URLs, track flags (--title/--artist/--isrc), --input <file>, or stdin JSON.");
+
+        if (hasMetadata && string.IsNullOrWhiteSpace(title) && string.IsNullOrWhiteSpace(isrc))
+            return new CliParseResult(null, "Provide --title or --isrc when downloading by track metadata.");
 
         return new CliParseResult(
             new CliOptions(
@@ -559,7 +662,15 @@ public static class CliArguments
                 DryRun: dryRun,
                 AllowLossy: allowLossy,
                 IncludeOwned: includeOwned,
-                TagFromInput: tagFromInput),
+                TagFromInput: tagFromInput,
+                Title: title,
+                Artist: artist,
+                Album: album,
+                Isrc: isrc,
+                DurationMs: durationMs,
+                DownloadUrls: urls.Count > 0 ? urls : null,
+                InputFile: inputFile,
+                ExplicitSources: explicitSources),
             null);
     }
 

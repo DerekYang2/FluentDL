@@ -103,7 +103,7 @@ ShortDescription: Command-line tool that matches, searches and downloads tracks 
 Description: |-
   fluentdl-cli is the headless command-line interface for FluentDL. It searches and matches tracks across Qobuz, TIDAL,
   Deezer, Spotify and YouTube, reads playlists, and downloads lossless or MP3 audio, writing JSON or JSON Lines output
-  for scripts and for Hydrate Player. Configure sign-ins with 'fluentdl-cli config set' or FLUENTDL_* environment
+  for scripts and compatible host apps. Configure sign-ins with 'fluentdl-cli config set' or FLUENTDL_* environment
   variables.
 Moniker: fluentdl-cli
 Tags:

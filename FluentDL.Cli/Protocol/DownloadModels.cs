@@ -20,13 +20,13 @@ public sealed record DownloadBatchPayload
         ReadCommentHandling = JsonCommentHandling.Skip,
     };
 
-    public static DownloadBatchPayload Parse(string json)
+    public static DownloadBatchPayload Parse(string json, string sourceLabel = "Stdin")
     {
         if (string.IsNullOrWhiteSpace(json))
-            throw new InvalidDataException("Stdin JSON payload is empty.");
+            throw new InvalidDataException($"{sourceLabel} JSON payload is empty.");
 
         var payload = JsonSerializer.Deserialize<DownloadBatchPayload>(json, ReadOptions)
-            ?? throw new InvalidDataException("Stdin JSON payload could not be parsed.");
+            ?? throw new InvalidDataException($"{sourceLabel} JSON payload could not be parsed.");
 
         return payload;
     }

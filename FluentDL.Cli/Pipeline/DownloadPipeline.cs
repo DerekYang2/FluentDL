@@ -171,11 +171,19 @@ public sealed class DownloadPipeline
             || TrySanitizeNativeId(item.DeezerId, out _)
             || TrySanitizeNativeId(item.YoutubeId, out _);
 
+        var hasAnyCatalogId = !string.IsNullOrWhiteSpace(item.MetadataUrl)
+            || !string.IsNullOrWhiteSpace(item.SpotifyId)
+            || !string.IsNullOrWhiteSpace(item.TidalId)
+            || !string.IsNullOrWhiteSpace(item.QobuzId)
+            || !string.IsNullOrWhiteSpace(item.DeezerId);
+        var needsCatalogHydration =
+            string.IsNullOrWhiteSpace(seed.Title)
+            || (string.IsNullOrWhiteSpace(seed.Isrc)
+                && (!string.IsNullOrWhiteSpace(item.MetadataUrl) || !string.IsNullOrWhiteSpace(item.SpotifyId)));
+
         SongSearchObject? resolvedCatalogTrack = null;
         var catalogTrackChecked = false;
-        if (_metadataTagger is not null
-            && (!string.IsNullOrWhiteSpace(item.MetadataUrl) || !string.IsNullOrWhiteSpace(item.SpotifyId))
-            && (string.IsNullOrWhiteSpace(seed.Title) || string.IsNullOrWhiteSpace(seed.Isrc)))
+        if (_metadataTagger is not null && hasAnyCatalogId && needsCatalogHydration)
         {
             resolvedCatalogTrack = await _metadataTagger.ResolveCatalogTrackAsync(item, ct);
             catalogTrackChecked = true;
@@ -198,11 +206,13 @@ public sealed class DownloadPipeline
         var attemptCounter = 0;
         string? existingYoutubeFallbackPath = null;
 
+        var isDirectYoutubeOnlyItem = IsDirectYoutubeOnlyItem(item, seed);
+
         foreach (var backend in connected)
         {
             ct.ThrowIfCancellationRequested();
 
-            if (IsYouTubeDisallowedForLossless(backend.Id, options, out var ytGateReason))
+            if (IsYouTubeDisallowedForLossless(backend.Id, options, out var ytGateReason, allowDirectYoutube: isDirectYoutubeOnlyItem))
             {
                 LogDiag($"[item {item.Id}] {backend.DisplayName} skipped: {ytGateReason}");
                 failureReasons.Add($"{backend.DisplayName}: {ytGateReason}");
@@ -269,6 +279,10 @@ public sealed class DownloadPipeline
                     }
                 }
             }
+
+            // Avoid sending empty-query searches to unrelated backends when an item only carries a native ID.
+            if (string.IsNullOrWhiteSpace(seed.Title) && string.IsNullOrWhiteSpace(seed.Isrc))
+                continue;
 
             // Same-source equivalent lookup (used when there is no native ID, or when the native ID was unavailable or failed to download).
             SongSearchObject? equivalent;
@@ -362,7 +376,8 @@ public sealed class DownloadPipeline
 
         try
         {
-            if (IsYouTubeDisallowedForLossless(backend.Id, options, out var ytReason))
+            var allowDirectYoutube = IsDirectYoutubeOnlyItem(item);
+            if (IsYouTubeDisallowedForLossless(backend.Id, options, out var ytReason, allowDirectYoutube))
             {
                 LogDiag($"[item {item.Id}] {backend.DisplayName} skipped: {ytReason}");
                 return new DownloadAttemptOutcome(false, ytReason);
@@ -457,7 +472,7 @@ public sealed class DownloadPipeline
                     throw new IOException("Download did not produce a non-empty audio file.");
             }
 
-            if (!IsAcceptableQuality(backend.Id, stagedPath, options, out var qualityRejection))
+            if (!IsAcceptableQuality(backend.Id, stagedPath, options, out var qualityRejection, allowDirectYoutube))
             {
                 if (_verifyDownloadedFileExists)
                     TryDeleteFile(stagedPath);
@@ -580,10 +595,24 @@ public sealed class DownloadPipeline
         }
     }
 
-    internal static bool IsYouTubeDisallowedForLossless(string sourceId, CliOptions options, out string? reason)
+    private static bool IsDirectYoutubeOnlyItem(DownloadTrackItem item, SongSearchObject? seed = null) =>
+        TrySanitizeNativeId(item.YoutubeId, out _)
+        && string.IsNullOrWhiteSpace(seed?.Title ?? item.Title)
+        && string.IsNullOrWhiteSpace(seed?.Isrc ?? item.Isrc)
+        && string.IsNullOrWhiteSpace(item.SpotifyId)
+        && string.IsNullOrWhiteSpace(item.TidalId)
+        && string.IsNullOrWhiteSpace(item.QobuzId)
+        && string.IsNullOrWhiteSpace(item.DeezerId)
+        && string.IsNullOrWhiteSpace(item.MetadataUrl);
+
+    internal static bool IsYouTubeDisallowedForLossless(
+        string sourceId,
+        CliOptions options,
+        out string? reason,
+        bool allowDirectYoutube = false)
     {
         reason = null;
-        if (options.Quality != CliQuality.Lossless || options.AllowLossy)
+        if (options.Quality != CliQuality.Lossless || options.AllowLossy || allowDirectYoutube)
             return false;
 
         if (!string.Equals(sourceId, SourceIds.YouTube, StringComparison.OrdinalIgnoreCase))
@@ -598,13 +627,18 @@ public sealed class DownloadPipeline
         return true;
     }
 
-    internal static bool IsAcceptableQuality(string sourceId, string filePath, CliOptions options, out string? rejectionReason)
+    internal static bool IsAcceptableQuality(
+        string sourceId,
+        string filePath,
+        CliOptions options,
+        out string? rejectionReason,
+        bool allowDirectYoutube = false)
     {
         rejectionReason = null;
         if (options.Quality != CliQuality.Lossless || options.AllowLossy)
             return true;
 
-        if (IsYouTubeDisallowedForLossless(sourceId, options, out rejectionReason))
+        if (IsYouTubeDisallowedForLossless(sourceId, options, out rejectionReason, allowDirectYoutube))
             return false;
 
         var ext = Path.GetExtension(filePath);

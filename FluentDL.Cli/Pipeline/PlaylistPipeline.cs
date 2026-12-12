@@ -144,14 +144,17 @@ public static partial class PlaylistTargetResolver
             return new PlaylistTargetResolution(null, "Only Spotify playlist URLs (open.spotify.com/playlist/...) are supported.");
         }
 
-        // TIDAL: tidal.com/playlist/{uuid}, tidal.com/browse/playlist/{uuid}, www.tidal.com/..., listen.tidal.com/...
+        // TIDAL: tidal.com/playlist/{uuid}[/u], tidal.com/browse/playlist/{uuid}[/u], www.tidal.com/..., listen.tidal.com/...
         if (host is "tidal.com" or "www.tidal.com" or "listen.tidal.com")
         {
+            var tidalSegments = segments.Length >= 3 && IsSegment(segments[^1], "u")
+                ? segments[..^1]
+                : segments;
             string? id = null;
-            if (segments.Length == 2 && IsSegment(segments[0], "playlist"))
-                id = segments[1];
-            else if (segments.Length == 3 && IsSegment(segments[0], "browse") && IsSegment(segments[1], "playlist"))
-                id = segments[2];
+            if (tidalSegments.Length == 2 && IsSegment(tidalSegments[0], "playlist"))
+                id = tidalSegments[1];
+            else if (tidalSegments.Length == 3 && IsSegment(tidalSegments[0], "browse") && IsSegment(tidalSegments[1], "playlist"))
+                id = tidalSegments[2];
 
             if (id is not null && Guid.TryParse(id, out var guid))
             {
