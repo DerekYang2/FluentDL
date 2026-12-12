@@ -103,20 +103,28 @@ jobs:
             runner: ubuntu-latest
             framework: net10.0
             archive: tar.gz
+            ffmpeg_asset: ffmpeg-9.0.2-audio-linux-x64.tar.xz
+            ffmpeg_sha256: d68d6a2dd7b2c286ec17db5ad3c63a9918ed54c77f794b68a442409c24080220
           # GitHub's Arm64 Linux runners are free for public repositories.
           - rid: linux-arm64
             runner: ubuntu-24.04-arm
             framework: net10.0
             archive: tar.gz
+            ffmpeg_asset: ffmpeg-9.0.2-audio-linux-arm64.tar.xz
+            ffmpeg_sha256: 986aa6239c20718fd2bfd9da696f458bc3adca1b0b935aa519ba6a1b7de8a401
           # macOS builds run on macOS so the SDK signs the executables. The Arm64 runner checks osx-x64 under Rosetta.
           - rid: osx-arm64
             runner: macos-15
             framework: net10.0
             archive: tar.gz
+            ffmpeg_asset: ffmpeg-9.0.2-audio-macos-arm64.tar.xz
+            ffmpeg_sha256: b5f531cd0e7c1275d126f5afbc52e40ce7b4b4c372340a7d8e4ee25a274fb367
           - rid: osx-x64
             runner: macos-15
             framework: net10.0
             archive: tar.gz
+            ffmpeg_asset: ffmpeg-9.0.2-audio-macos-x64.tar.xz
+            ffmpeg_sha256: 9a56e3c00e637d6679f0c687957737bb31dedc494a20ce60d54302c4480e1500
     runs-on: ${{ matrix.runner }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -124,6 +132,8 @@ jobs:
       RID: ${{ matrix.rid }}
       FRAMEWORK: ${{ matrix.framework }}
       ARCHIVE: ${{ matrix.archive }}
+      FFMPEG_ASSET: ${{ matrix.ffmpeg_asset }}
+      FFMPEG_SHA256: ${{ matrix.ffmpeg_sha256 }}
     steps:
       - uses: actions/checkout@v4
       - if: runner.os == 'Windows'
@@ -151,14 +161,46 @@ jobs:
           dotnet publish FluentDL.Cli/FluentDL.Cli.csproj -c Release \
             -f "$FRAMEWORK" -r "$RID" --self-contained true \
             -p:Version="$VERSION" -o "$RUNNER_TEMP/publish/$NAME"
+      - name: Bundle minimal ffmpeg (Linux and macOS)
+        if: matrix.ffmpeg_asset != ''
+        shell: bash
+        run: |
+          url="https://github.com/DerekYang2/ffmpeg-audio/releases/download/v9.0.2-2/$FFMPEG_ASSET"
+          tarball="$RUNNER_TEMP/$FFMPEG_ASSET"
+          extract="$RUNNER_TEMP/ffmpeg-extract"
+          curl -fsSL --retry 3 -o "$tarball" "$url"
+          if command -v sha256sum >/dev/null 2>&1; then
+            echo "$FFMPEG_SHA256  $tarball" | sha256sum -c -
+          else
+            echo "$FFMPEG_SHA256  $tarball" | shasum -a 256 -c -
+          fi
+          rm -rf "$extract"
+          mkdir -p "$extract"
+          tar -xJf "$tarball" -C "$extract"
+          src_dir=$(find "$extract" -mindepth 1 -maxdepth 1 -type d -print -quit)
+          if [[ -z "$src_dir" || ! -f "$src_dir/ffmpeg" ]]; then
+            echo "::error::Bundled ffmpeg binary missing from $FFMPEG_ASSET."
+            exit 1
+          fi
+          dest="$RUNNER_TEMP/publish/$NAME/Assets/ffmpeg"
+          mkdir -p "$dest/bin" "$dest/licenses"
+          cp "$src_dir/ffmpeg" "$dest/bin/ffmpeg"
+          chmod +x "$dest/bin/ffmpeg"
+          cp -r "$src_dir/licenses/." "$dest/licenses/"
+          if [[ -f "$src_dir/BUILD.txt" ]]; then
+            cp "$src_dir/BUILD.txt" "$dest/BUILD.txt"
+          fi
       - name: Check the published files
         shell: bash
         run: |
           dir="$RUNNER_TEMP/publish/$NAME"
           exe=fluentdl-cli
-          if [[ "$RID" == win-* ]]; then exe=fluentdl-cli.exe; fi
-          required=("$exe" hydrate-plugin.json)
-          if [[ "$RID" == win-* ]]; then required+=(Assets/ffmpeg/bin/ffmpeg.exe); fi
+          ffmpeg_rel="Assets/ffmpeg/bin/ffmpeg"
+          if [[ "$RID" == win-* ]]; then
+            exe=fluentdl-cli.exe
+            ffmpeg_rel="Assets/ffmpeg/bin/ffmpeg.exe"
+          fi
+          required=("$exe" hydrate-plugin.json "$ffmpeg_rel")
           for file in "${required[@]}"; do
             if [[ ! -f "$dir/$file" ]]; then
               echo "::error::$file is missing from the $RID build."
@@ -166,15 +208,15 @@ jobs:
             fi
           done
           if [[ "$RID" != win-* ]]; then
-            chmod +x "$dir/$exe"
-            if [[ ! -x "$dir/$exe" ]]; then
-              echo "::error::$exe is not executable in the $RID build."
+            chmod +x "$dir/$exe" "$dir/$ffmpeg_rel"
+            if [[ ! -x "$dir/$exe" || ! -x "$dir/$ffmpeg_rel" ]]; then
+              echo "::error::$exe or $ffmpeg_rel is not executable in the $RID build."
               exit 1
             fi
           fi
-          # An LFS pointer instead of the real ffmpeg.exe is a few hundred bytes.
-          if [[ "$RID" == win-* && $(wc -c < "$dir/Assets/ffmpeg/bin/ffmpeg.exe") -lt 1000000 ]]; then
-            echo "::error::Assets/ffmpeg/bin/ffmpeg.exe is an LFS pointer, not the real program."
+          # An LFS pointer instead of the real ffmpeg is a few hundred bytes.
+          if [[ $(wc -c < "$dir/$ffmpeg_rel") -lt 1000000 ]]; then
+            echo "::error::$ffmpeg_rel is unexpectedly small (not a real ffmpeg binary)."
             exit 1
           fi
       - name: Check that the native build starts
@@ -192,13 +234,16 @@ jobs:
           echo '{}' > "$FLUENTDL_SETTINGS_PATH"
           "$exe" --help > "$RUNNER_TEMP/help.txt"
           grep -q 'fluentdl-cli config set' "$RUNNER_TEMP/help.txt"
-          "$exe" check-settings | tee "$RUNNER_TEMP/check.json"
+          if [[ "$RID" == win-* ]]; then
+            "$exe" check-settings | tee "$RUNNER_TEMP/check.json"
+          else
+            # Clear PATH so check-settings proves the bundled Assets/ffmpeg/bin/ffmpeg is discovered.
+            PATH="" "$exe" check-settings | tee "$RUNNER_TEMP/check.json"
+          fi
           grep -q '"loaded": true' "$RUNNER_TEMP/check.json"
+          grep -q '"ffmpegAvailable": true' "$RUNNER_TEMP/check.json"
           "$exe" config path | tee "$RUNNER_TEMP/path.json"
           grep -q '"ok": true' "$RUNNER_TEMP/path.json"
-          if [[ "$RID" == win-* ]]; then
-            grep -q '"ffmpegAvailable": true' "$RUNNER_TEMP/check.json"
-          fi
       - name: Create the archive
         shell: bash
         run: |
@@ -282,11 +327,16 @@ jobs:
           {
             echo "fluentdl-cli $VERSION for Windows (x64, Arm64), Linux (x64, Arm64) and macOS (Apple silicon, Intel)."
             echo ""
-            echo "The archives are self-contained, so they don't need .NET installed. Windows archives include ffmpeg.exe; on Linux and macOS, install ffmpeg (and yt-dlp for YouTube) from your package manager."
+            echo "The archives are self-contained and bundle our minimal audio-only FFmpeg build for all six targets, so neither .NET nor FFmpeg needs to be installed separately. Install yt-dlp on PATH if you want YouTube streams."
+            echo ""
+            echo "Install on Windows from the attached Winget manifest (requires \`winget settings --enable LocalManifestFiles\` once in an Admin shell):"
+            echo '```powershell'
+            echo "\$d = \"\$env:TEMP\\fluentdl-cli-winget\"; Invoke-WebRequest \"https://github.com/$GH_REPO/releases/download/$TAG/fluentdl-cli-$VERSION-winget-manifest.zip\" -OutFile \"\$d.zip\"; Expand-Archive \"\$d.zip\" \$d -Force; winget install --manifest \$d; Remove-Item -Recurse -Force \$d, \"\$d.zip\""
+            echo '```'
             echo ""
             echo "The macOS builds aren't notarized. If macOS blocks fluentdl-cli after a browser download, run \`xattr -dr com.apple.quarantine\` on the extracted folder."
             echo ""
-            echo "Set up sign-ins with \`fluentdl-cli config set <key> --stdin\` or FLUENTDL_* environment variables. Run \`fluentdl-cli --help\` for details."
+            echo "Set up sign-ins with \`fluentdl-cli auth login tidal|spotify\`, \`fluentdl-cli config set <key> --stdin\`, or FLUENTDL_* environment variables. See the [CLI wiki](https://github.com/$GH_REPO/wiki/CLI) or run \`fluentdl-cli --help\` for details."
             echo ""
             echo "SHA-256 checksums:"
             echo '```'
