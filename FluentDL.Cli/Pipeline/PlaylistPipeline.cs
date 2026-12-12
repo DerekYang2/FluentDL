@@ -7,6 +7,7 @@ using FluentDL.Contracts.Sources;
 using FluentDL.Core.Contracts.Services;
 using FluentDL.Core.Sources;
 using FluentDL.Models;
+using FluentDL.Services;
 using FluentDL.Services.Playlists;
 using FluentDL.Services.Sources;
 using Microsoft.Extensions.DependencyInjection;
@@ -313,7 +314,9 @@ public static class FluentDLPlaylistBackendFactory
                     var clientId = await settings.ReadSettingAsync<string>(SettingKeys.SpotifyClientId);
                     var clientSecret = await settings.ReadSettingAsync<string>(SettingKeys.SpotifyClientSecret);
                     var userSession = await settings.ReadSettingAsync<string>(SettingKeys.SpotifyUserSession);
-                    if (string.IsNullOrWhiteSpace(clientId) || string.IsNullOrWhiteSpace(clientSecret) || string.IsNullOrWhiteSpace(userSession))
+                    if (string.IsNullOrWhiteSpace(clientId)
+                        || string.IsNullOrWhiteSpace(clientSecret)
+                        || !SecretStorage.CanReadOnCurrentPlatform(userSession))
                         return (false, "Spotify user sign-in is not configured in FluentDL settings.");
                     return (true, null);
                 }
@@ -321,7 +324,7 @@ public static class FluentDLPlaylistBackendFactory
                 case SourceIds.Tidal:
                 {
                     var downloadSession = await settings.ReadSettingAsync<string>(SettingKeys.TidalDownloadSession);
-                    if (string.IsNullOrWhiteSpace(downloadSession))
+                    if (!SecretStorage.CanReadOnCurrentPlatform(downloadSession))
                         return (false, "TIDAL account sign-in is not configured in FluentDL settings.");
                     return (true, null);
                 }

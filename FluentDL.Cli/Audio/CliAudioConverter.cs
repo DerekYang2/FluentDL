@@ -8,11 +8,14 @@ using FluentDL.Cli.Settings;
 namespace FluentDL.Cli.Audio;
 
 /// <summary>
-/// Headless <see cref="IAudioConverter"/> backed by <c>FFMpegCore</c>. Discovers <c>ffmpeg.exe</c> from FluentDL's
-/// saved <c>ffmpeg_path</c> setting, the bundled <c>Assets\ffmpeg\bin</c> directory, the executable directory, or PATH.
+/// Headless <see cref="IAudioConverter"/> backed by <c>FFMpegCore</c>. Discovers <c>ffmpeg</c> (<c>ffmpeg.exe</c> on
+/// Windows) from the saved <c>ffmpeg_path</c> setting, the bundled <c>Assets/ffmpeg/bin</c> directory, the executable
+/// directory, or PATH.
 /// </summary>
 public sealed class CliAudioConverter : IAudioConverter
 {
+    public static string FfmpegExecutableName => OperatingSystem.IsWindows() ? "ffmpeg.exe" : "ffmpeg";
+
     public bool IsInitialized { get; private set; }
     public string? FfmpegDirectory { get; private set; }
 
@@ -35,29 +38,54 @@ public sealed class CliAudioConverter : IAudioConverter
     public static string? LocateFfmpegDirectory(string? configuredPath = null) =>
         LocateFfmpegDirectory(configuredPath, Environment.GetEnvironmentVariable("PATH"));
 
-    internal static string? LocateFfmpegDirectory(string? configuredPath, string? pathEnv)
+    internal static string? LocateFfmpegDirectory(
+        string? configuredPath,
+        string? pathEnv,
+        string? baseDirectory = null,
+        string? executableName = null)
     {
-        foreach (var candidate in EnumerateCandidateDirectories(configuredPath, pathEnv))
+        var exe = executableName ?? FfmpegExecutableName;
+        var nameComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        foreach (var candidate in EnumerateCandidateDirectories(configuredPath, pathEnv, baseDirectory ?? AppContext.BaseDirectory))
         {
             if (string.IsNullOrWhiteSpace(candidate))
                 continue;
 
             var dir = candidate.Trim();
-            if (File.Exists(dir) && string.Equals(Path.GetFileName(dir), "ffmpeg.exe", StringComparison.OrdinalIgnoreCase))
+            if (IsExecutableFile(dir) && string.Equals(Path.GetFileName(dir), exe, nameComparison))
                 return Path.GetDirectoryName(Path.GetFullPath(dir));
 
-            if (Directory.Exists(dir) && File.Exists(Path.Combine(dir, "ffmpeg.exe")))
+            if (Directory.Exists(dir) && IsExecutableFile(Path.Combine(dir, exe)))
                 return Path.GetFullPath(dir);
         }
 
         return null;
     }
 
-    private static IEnumerable<string?> EnumerateCandidateDirectories(string? configuredPath, string? pathEnv)
+    internal static bool IsExecutableFile(string path)
+    {
+        if (!File.Exists(path))
+            return false;
+
+        if (OperatingSystem.IsWindows())
+            return true;
+
+        try
+        {
+            var mode = File.GetUnixFileMode(path);
+            return (mode & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) != 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    private static IEnumerable<string?> EnumerateCandidateDirectories(string? configuredPath, string? pathEnv, string baseDirectory)
     {
         yield return configuredPath;
-        yield return Path.Combine(AppContext.BaseDirectory, "Assets", "ffmpeg", "bin");
-        yield return AppContext.BaseDirectory;
+        yield return Path.Combine(baseDirectory, "Assets", "ffmpeg", "bin");
+        yield return baseDirectory;
 
         if (!string.IsNullOrWhiteSpace(pathEnv))
         {

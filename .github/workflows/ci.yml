@@ -30,6 +30,30 @@ jobs:
       - name: Run the tests
         run: dotnet test FluentDL.Core.Tests/FluentDL.Core.Tests.csproj -c Release
 
+  cli-tests:
+    name: CLI tests (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-latest, ubuntu-latest, macos-15]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      # Windows builds of fluentdl-cli bundle the real ffmpeg.exe, not its LFS pointer.
+      - if: runner.os == 'Windows'
+        uses: ./.github/actions/lfs-pull
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      # Windows runs both net10.0 and net10.0-windows10.0.22621.0. Linux and macOS only have net10.0.
+      - name: Run the tests
+        shell: bash
+        run: |
+          framework=()
+          if [[ "$RUNNER_OS" != "Windows" ]]; then framework=(-f net10.0); fi
+          dotnet test FluentDL.Core.Tests/FluentDL.Core.Tests.csproj -c Release
+          dotnet test FluentDL.Cli.Tests/FluentDL.Cli.Tests.csproj -c Release "${framework[@]}"
+
   build:
     name: App build (${{ matrix.platform }})
     strategy:

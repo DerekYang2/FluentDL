@@ -1,15 +1,19 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using FluentDL.Core.Contracts.Services;
 using FluentDL.Core.Sources;
+using FluentDL.Services;
 using FluentDL.Services.Tidal;
 using Newtonsoft.Json;
+#if WINDOWS
 using Windows.ApplicationModel;
 using Windows.Storage;
+#endif
 
 namespace FluentDL.Cli.Settings;
 
@@ -28,11 +32,13 @@ public static class CliSettingKeys
 public static class SettingsSourceKinds
 {
     public const string ExplicitFile = "explicit-file";
+    public const string CliConfig = "cli-config";
     public const string MsixLocalSettings = "msix-local-settings";
     public const string UnpackagedJson = "unpackaged-json";
     public const string PackagedHive = "packaged-hive";
     public const string PackagedSideloadHive = "packaged-sideload-hive";
     public const string PackagedDevHive = "packaged-dev-hive";
+    public const string Environment = "environment";
     public const string None = "none";
 }
 
@@ -55,12 +61,15 @@ public sealed record CheckSettingsReport(
     [property: JsonPropertyName("youtubeAvailable")] bool YoutubeAvailable,
     [property: JsonPropertyName("youtubeNote")] string YoutubeNote,
     [property: JsonPropertyName("hasDownloadDirectory")] bool HasDownloadDirectory,
-    [property: JsonPropertyName("ffmpegAvailable")] bool FfmpegAvailable);
+    [property: JsonPropertyName("ffmpegAvailable")] bool FfmpegAvailable,
+    [property: JsonPropertyName("environmentOverrides")] IReadOnlyList<string>? EnvironmentOverrides = null,
+    [property: JsonPropertyName("overlayPath"), System.Text.Json.Serialization.JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? OverlayPath = null);
 
 /// <summary>
 /// Read-only <see cref="ILocalSettingsService"/> for <c>fluentdl-cli</c> that loads FluentDL's JSON-encoded settings
 /// without ever writing to FluentDL's files or ApplicationData container. In-memory writes (for example refreshed
-/// TIDAL access tokens during a run) stay strictly in memory for the lifetime of the CLI process.
+/// TIDAL access tokens during a run) stay strictly in memory for the lifetime of the CLI process. The CLI's own
+/// settings file is only written by <c>fluentdl-cli config</c> (see <see cref="CliConfigStore"/>).
 /// </summary>
 public sealed class CliSettingsService : ILocalSettingsService
 {
@@ -68,6 +77,9 @@ public sealed class CliSettingsService : ILocalSettingsService
     public const string PackagedSideloadFamily = "DerekYang2.FluentDL_wy26c2zx0nzdw";
     public const string PackagedDevFamily = "DerekYang2.FluentDL.Dev_qy10v4cp46cw8";
     public const string YoutubeAvailabilityNote = "YouTube requires no account credentials; downloads require FFmpeg or yt-dlp.";
+    public const string NoSettingsHint =
+        "No FluentDL settings found. Run 'fluentdl-cli config set <key> <value>', set FLUENTDL_* environment variables, " +
+        "sign in within FluentDL on Windows, or pass --settings <path> with an exported settings JSON file.";
 
     private readonly object _gate = new();
     private readonly Dictionary<string, string> _values;
@@ -82,7 +94,9 @@ public sealed class CliSettingsService : ILocalSettingsService
 
     public string SourceKind { get; }
     public string? SourcePath { get; }
+    public string? OverlayPath { get; }
     public string? WarningHint { get; }
+    public IReadOnlyList<string> EnvironmentOverrides { get; }
     public bool IsLoaded => SourceKind != SettingsSourceKinds.None;
 
     private CliSettingsService(
@@ -90,7 +104,9 @@ public sealed class CliSettingsService : ILocalSettingsService
         string sourceKind,
         string? sourcePath,
         string? warningHint,
-        TextWriter? diagnostics = null)
+        TextWriter? diagnostics = null,
+        IReadOnlyList<string>? environmentOverrides = null,
+        string? overlayPath = null)
     {
         _values = values;
         // Force Overwrite=false in memory so FluentDL.Sources never silently overwrites existing library files.
@@ -102,7 +118,9 @@ public sealed class CliSettingsService : ILocalSettingsService
         _diagnostics = diagnostics;
         SourceKind = sourceKind;
         SourcePath = sourcePath;
+        OverlayPath = overlayPath;
         WarningHint = warningHint;
+        EnvironmentOverrides = environmentOverrides ?? [];
     }
 
     public static CliSettingsService CreateInMemory(
@@ -117,7 +135,26 @@ public sealed class CliSettingsService : ILocalSettingsService
         return new CliSettingsService(copy, sourceKind, sourcePath, warningHint: null, diagnostics: diagnostics);
     }
 
-    public static IReadOnlyList<SettingsCandidate> DefaultCandidates(string? localAppData = null)
+    /// <summary>
+    /// The standalone CLI config first, then (on Windows only) FluentDL Desktop's unpackaged JSON and packaged hives.
+    /// </summary>
+    public static IReadOnlyList<SettingsCandidate> DefaultCandidates(
+        string? localAppData = null,
+        string? cliConfigPath = null,
+        bool? includeDesktop = null)
+    {
+        var candidates = new List<SettingsCandidate>
+        {
+            new(SettingsSourceKinds.CliConfig, cliConfigPath ?? CliConfigStore.DefaultPath(), IsHive: false),
+        };
+
+        if (includeDesktop ?? OperatingSystem.IsWindows())
+            candidates.AddRange(DesktopCandidates(localAppData));
+
+        return candidates;
+    }
+
+    public static IReadOnlyList<SettingsCandidate> DesktopCandidates(string? localAppData = null)
     {
         var root = localAppData ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         return
@@ -144,9 +181,12 @@ public sealed class CliSettingsService : ILocalSettingsService
     /// <summary>
     /// Loads FluentDL settings in priority order:
     /// 1. Explicit <paramref name="explicitSettingsPath"/> file.
-    /// 2. Packaged <c>ApplicationData.Current.LocalSettings</c> when running under FluentDL's MSIX package identity.
-    /// 3. Unpackaged <c>%LOCALAPPDATA%\FluentDL\ApplicationData\LocalSettings.json</c>.
-    /// 4. Packaged FluentDL WinRT <c>settings.dat</c> hive (release, then Dev).
+    /// 2. The file named by the <c>FLUENTDL_SETTINGS_PATH</c> environment variable.
+    /// 3. Packaged <c>ApplicationData.Current.LocalSettings</c> when running under FluentDL's MSIX package identity.
+    /// 4. The candidate with the most source credentials: the standalone CLI config, then (Windows only) the unpackaged
+    ///    <c>%LOCALAPPDATA%\FluentDL\ApplicationData\LocalSettings.json</c> and the packaged FluentDL WinRT
+    ///    <c>settings.dat</c> hives. Ties go to the earlier candidate.
+    /// <c>FLUENTDL_*</c> environment variable overrides are applied in memory on top of whichever source loaded.
     /// </summary>
     public static CliSettingsService Load(
         string? explicitSettingsPath = null,
@@ -155,17 +195,60 @@ public sealed class CliSettingsService : ILocalSettingsService
         Func<Dictionary<string, string>>? readMsixLocalSettings = null,
         Func<string, Dictionary<string, string>>? readHive = null,
         Func<string?>? getPackageFamilyName = null,
-        TextWriter? diagnostics = null)
+        TextWriter? diagnostics = null,
+        Func<string, string?>? getEnvironmentVariable = null)
+    {
+        var getEnv = getEnvironmentVariable ?? Environment.GetEnvironmentVariable;
+        var loaded = LoadFromSources(
+            explicitSettingsPath,
+            candidates,
+            isMsix,
+            readMsixLocalSettings,
+            readHive,
+            getPackageFamilyName,
+            diagnostics,
+            getEnv);
+        return ApplyEnvironmentOverrides(loaded, getEnv, diagnostics);
+    }
+
+    private static CliSettingsService LoadFromSources(
+        string? explicitSettingsPath,
+        IReadOnlyList<SettingsCandidate>? candidates,
+        Func<bool>? isMsix,
+        Func<Dictionary<string, string>>? readMsixLocalSettings,
+        Func<string, Dictionary<string, string>>? readHive,
+        Func<string?>? getPackageFamilyName,
+        TextWriter? diagnostics,
+        Func<string, string?> getEnv)
     {
         if (!string.IsNullOrWhiteSpace(explicitSettingsPath))
         {
-            var fullPath = Path.GetFullPath(explicitSettingsPath.Trim());
+            var fullPath = Path.GetFullPath(CliConfigStore.ExpandHome(explicitSettingsPath.Trim()));
             if (!File.Exists(fullPath))
                 throw new FileNotFoundException($"Settings file not found: '{fullPath}'.", fullPath);
 
             var values = ReadJsonFile(fullPath);
             return new CliSettingsService(values, SettingsSourceKinds.ExplicitFile, fullPath, warningHint: null, diagnostics: diagnostics);
         }
+
+        var envPath = getEnv(CliConfigStore.SettingsPathEnvironmentVariable);
+        if (!string.IsNullOrWhiteSpace(envPath))
+        {
+            var fullPath = Path.GetFullPath(CliConfigStore.ExpandHome(envPath.Trim()));
+            if (!File.Exists(fullPath))
+                throw new FileNotFoundException($"Settings file not found: '{fullPath}' (from {CliConfigStore.SettingsPathEnvironmentVariable}).", fullPath);
+
+            var values = ReadJsonFile(fullPath);
+            return new CliSettingsService(
+                values,
+                SettingsSourceKinds.ExplicitFile,
+                fullPath,
+                warningHint: null,
+                diagnostics: diagnostics,
+                environmentOverrides: [CliConfigStore.SettingsPathEnvironmentVariable]);
+        }
+
+        var resolvedCandidates = candidates ?? DefaultCandidates(cliConfigPath: CliConfigStore.DefaultPath(getEnv));
 
         if ((isMsix ?? IsPackagedMsix)())
         {
@@ -175,12 +258,13 @@ public sealed class CliSettingsService : ILocalSettingsService
                 try
                 {
                     var msixValues = (readMsixLocalSettings ?? ReadCurrentMsixLocalSettings)();
-                    return new CliSettingsService(msixValues, SettingsSourceKinds.MsixLocalSettings, sourcePath: null, warningHint: null, diagnostics: diagnostics);
+                    var msixService = new CliSettingsService(msixValues, SettingsSourceKinds.MsixLocalSettings, sourcePath: null, warningHint: null, diagnostics: diagnostics);
+                    return TryOverlayCliConfig(msixService, ScoreSourceCredentials(msixValues), resolvedCandidates, diagnostics);
                 }
                 catch (Exception ex)
                 {
                     // Fall back to file/hive candidates if ApplicationData isn't accessible.
-                    var fallback = LoadFromCandidates(candidates ?? DefaultCandidates(), readHive, diagnostics);
+                    var fallback = LoadFromCandidates(resolvedCandidates, readHive, diagnostics);
                     if (fallback.IsLoaded)
                         return fallback;
                     return new CliSettingsService([], SettingsSourceKinds.None, null, $"Could not read MSIX LocalSettings: {ex.Message}", diagnostics: diagnostics);
@@ -188,7 +272,89 @@ public sealed class CliSettingsService : ILocalSettingsService
             }
         }
 
-        return LoadFromCandidates(candidates ?? DefaultCandidates(), readHive, diagnostics);
+        return LoadFromCandidates(resolvedCandidates, readHive, diagnostics);
+    }
+
+    private static CliSettingsService TryOverlayCliConfig(
+        CliSettingsService desktopService,
+        int desktopScore,
+        IReadOnlyList<SettingsCandidate> candidates,
+        TextWriter? diagnostics)
+    {
+        CliSettingsService? cliCandidate = null;
+        var cliScore = -1;
+        string? cliReadError = null;
+
+        foreach (var candidate in candidates)
+        {
+            if (!string.Equals(candidate.Kind, SettingsSourceKinds.CliConfig, StringComparison.Ordinal) || !File.Exists(candidate.Path))
+                continue;
+
+            try
+            {
+                var values = ReadJsonFile(candidate.Path);
+                var loaded = new CliSettingsService(values, candidate.Kind, candidate.Path, warningHint: null, diagnostics: diagnostics);
+                var score = ScoreSourceCredentials(values);
+                if (cliCandidate is null || score > cliScore)
+                {
+                    cliCandidate = loaded;
+                    cliScore = score;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidDataException)
+            {
+                cliReadError ??= $"Could not read CLI settings from '{candidate.Path}': {ex.Message}";
+            }
+        }
+
+        if (cliCandidate is not null)
+            return MergeDesktopAndCliConfig(desktopService, desktopScore, cliCandidate, cliScore, hint: null, cliReadError, diagnostics);
+
+        if (cliReadError is not null)
+        {
+            try { (diagnostics ?? TextWriter.Null).WriteLine($"[fluentdl-cli] Warning: {cliReadError}"); } catch { }
+            return new CliSettingsService(
+                desktopService._values,
+                desktopService.SourceKind,
+                desktopService.SourcePath,
+                warningHint: cliReadError,
+                diagnostics: diagnostics);
+        }
+
+        return desktopService;
+    }
+
+    private static CliSettingsService MergeDesktopAndCliConfig(
+        CliSettingsService desktop,
+        int desktopScore,
+        CliSettingsService cli,
+        int cliScore,
+        string? hint,
+        string? cliReadError,
+        TextWriter? diagnostics)
+    {
+        var merged = new Dictionary<string, string>(desktop._values, StringComparer.Ordinal);
+        foreach (var (key, value) in cli._values)
+        {
+            if (!string.Equals(key, SettingKeys.Overwrite, StringComparison.Ordinal))
+                merged[key] = value;
+        }
+
+        var mergedScore = ScoreSourceCredentials(merged);
+        var cliHasExplicitKeys = cli._values.Keys.Any(k => !string.Equals(k, SettingKeys.Overwrite, StringComparison.Ordinal));
+        var cliIsPrimary = cliScore > desktopScore || (cliScore == desktopScore && cliHasExplicitKeys);
+        var sourceKind = cliIsPrimary ? cli.SourceKind : desktop.SourceKind;
+        var sourcePath = cliIsPrimary ? cli.SourcePath : desktop.SourcePath;
+        var overlayPath = !cliIsPrimary && cliHasExplicitKeys ? cli.SourcePath : null;
+        var warningHint = cliReadError ?? (mergedScore > 0 ? null : hint);
+
+        return new CliSettingsService(
+            merged,
+            sourceKind,
+            sourcePath,
+            warningHint,
+            diagnostics: diagnostics,
+            overlayPath: overlayPath);
     }
 
     private static CliSettingsService LoadFromCandidates(
@@ -197,15 +363,19 @@ public sealed class CliSettingsService : ILocalSettingsService
         TextWriter? diagnostics)
     {
         string? hint = null;
-        CliSettingsService? bestCandidate = null;
-        var bestScore = -1;
-        var hiveReader = readHive ?? (path => WinRtSettingsHiveReader.ReadAllStrings(path));
+        string? cliReadError = null;
+        CliSettingsService? cliCandidate = null;
+        var cliScore = -1;
+        CliSettingsService? bestDesktop = null;
+        var bestDesktopScore = -1;
+        var hiveReader = readHive ?? ReadHiveDefault;
 
         foreach (var candidate in candidates)
         {
             if (!File.Exists(candidate.Path))
                 continue;
 
+            var isCliConfig = string.Equals(candidate.Kind, SettingsSourceKinds.CliConfig, StringComparison.Ordinal);
             try
             {
                 var values = candidate.IsHive
@@ -214,10 +384,19 @@ public sealed class CliSettingsService : ILocalSettingsService
 
                 var loaded = new CliSettingsService(values, candidate.Kind, candidate.Path, warningHint: null, diagnostics: diagnostics);
                 var score = ScoreSourceCredentials(values);
-                if (score > bestScore)
+
+                if (isCliConfig)
                 {
-                    bestScore = score;
-                    bestCandidate = loaded;
+                    if (cliCandidate is null || score > cliScore)
+                    {
+                        cliCandidate = loaded;
+                        cliScore = score;
+                    }
+                }
+                else if (score > bestDesktopScore)
+                {
+                    bestDesktopScore = score;
+                    bestDesktop = loaded;
                 }
             }
             catch (SettingsHiveLockedException ex)
@@ -228,26 +407,99 @@ public sealed class CliSettingsService : ILocalSettingsService
             {
                 hint ??= ex.Message;
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidDataException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidDataException or PlatformNotSupportedException)
             {
-                hint ??= $"Could not read settings from '{candidate.Path}': {ex.Message}";
+                var message = $"Could not read settings from '{candidate.Path}': {ex.Message}";
+                if (isCliConfig)
+                {
+                    cliReadError ??= message;
+                    try { (diagnostics ?? TextWriter.Null).WriteLine($"[fluentdl-cli] Warning: {message}"); } catch { }
+                }
+                hint ??= message;
             }
         }
 
-        if (bestCandidate is not null)
+        // When both FluentDL Desktop settings and the CLI's own settings.json exist, layer the CLI's keys on top of
+        // the best Desktop candidate in memory so explicit 'fluentdl-cli config set' preferences (download-dir,
+        // ffmpeg-path, ytdlp-path, or updated credentials) always take effect while Desktop sign-ins remain usable.
+        if (cliCandidate is not null && bestDesktop is not null)
+            return MergeDesktopAndCliConfig(bestDesktop, bestDesktopScore, cliCandidate, cliScore, hint, cliReadError, diagnostics);
+
+        var single = cliCandidate ?? bestDesktop;
+        if (single is not null)
         {
-            return bestScore > 0 || hint is null
-                ? bestCandidate
+            var singleScore = cliCandidate is not null ? cliScore : bestDesktopScore;
+            var warningHint = cliReadError ?? (singleScore > 0 ? null : hint);
+            return warningHint is null
+                ? single
                 : new CliSettingsService(
-                    bestCandidate._values,
-                    bestCandidate.SourceKind,
-                    bestCandidate.SourcePath,
-                    warningHint: hint,
+                    single._values,
+                    single.SourceKind,
+                    single.SourcePath,
+                    warningHint: warningHint,
                     diagnostics: diagnostics);
         }
 
-        hint ??= "No FluentDL settings found. Sign in within FluentDL or pass --settings <path> with an exported settings JSON file.";
+        hint ??= NoSettingsHint;
         return new CliSettingsService([], SettingsSourceKinds.None, null, hint, diagnostics: diagnostics);
+    }
+
+    private static Dictionary<string, string> ReadHiveDefault(string path)
+    {
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException("FluentDL's packaged settings.dat hive can only be read on Windows.");
+
+        return WinRtSettingsHiveReader.ReadAllStrings(path);
+    }
+
+    /// <summary>
+    /// Layers non-empty <c>FLUENTDL_*</c> environment variables (see <see cref="CliConfigStore.EnvironmentOverrides"/>)
+    /// over the loaded settings in memory. Nothing is written to disk.
+    /// </summary>
+    internal static CliSettingsService ApplyEnvironmentOverrides(
+        CliSettingsService loaded,
+        Func<string, string?> getEnv,
+        TextWriter? diagnostics = null)
+    {
+        Dictionary<string, string>? merged = null;
+        var applied = new List<string>(loaded.EnvironmentOverrides);
+
+        foreach (var entry in CliConfigStore.EnvironmentOverrides)
+        {
+            var raw = getEnv(entry.Variable);
+            if (string.IsNullOrWhiteSpace(raw))
+                continue;
+
+            if (!CliConfigStore.TryEncodeValue(entry.Kind, raw, out var encoded, out var error))
+            {
+                try { (diagnostics ?? TextWriter.Null).WriteLine($"[fluentdl-cli] Ignoring {entry.Variable}: {error}"); } catch { }
+                continue;
+            }
+
+            if (merged is null)
+            {
+                lock (loaded._gate)
+                {
+                    merged = new Dictionary<string, string>(loaded._values, StringComparer.Ordinal);
+                }
+            }
+
+            merged[entry.SettingKey] = encoded;
+            applied.Add(entry.Variable);
+        }
+
+        if (merged is null)
+            return loaded;
+
+        if (loaded.IsLoaded)
+            return new CliSettingsService(merged, loaded.SourceKind, loaded.SourcePath, loaded.WarningHint, diagnostics, applied, loaded.OverlayPath);
+
+        var envHint = ScoreSourceCredentials(merged) == 0
+            && loaded.WarningHint is not null
+            && !string.Equals(loaded.WarningHint, NoSettingsHint, StringComparison.Ordinal)
+                ? loaded.WarningHint
+                : null;
+        return new CliSettingsService(merged, SettingsSourceKinds.Environment, sourcePath: null, warningHint: envHint, diagnostics, applied);
     }
 
     internal static bool HasAnySourceCredentials(IReadOnlyDictionary<string, string> values) =>
@@ -259,18 +511,22 @@ public sealed class CliSettingsService : ILocalSettingsService
             values.TryGetValue(key, out var raw)
             && !string.IsNullOrWhiteSpace(DecodeSetting<string>(raw));
 
+        bool HasReadableSecret(string key) =>
+            values.TryGetValue(key, out var raw)
+            && SecretStorage.CanReadOnCurrentPlatform(DecodeSetting<string>(raw));
+
         var score = 0;
         if (HasNonEmpty(SettingKeys.QobuzId) && HasNonEmpty(SettingKeys.QobuzToken))
             score += 4;
-        if (HasNonEmpty(SettingKeys.TidalDownloadSession))
+        if (HasReadableSecret(SettingKeys.TidalDownloadSession))
             score += 4;
-        else if (HasNonEmpty(SettingKeys.TidalRefreshToken))
+        else if (HasReadableSecret(SettingKeys.TidalRefreshToken))
             score += 3;
         else if (HasNonEmpty(SettingKeys.TidalClientId) && HasNonEmpty(SettingKeys.TidalClientSecret))
             score += 2;
         if (HasNonEmpty(SettingKeys.DeezerArl))
             score += 4;
-        if (HasNonEmpty(SettingKeys.SpotifyUserSession))
+        if (HasReadableSecret(SettingKeys.SpotifyUserSession))
             score += 2;
         if (HasNonEmpty(SettingKeys.SpotifyClientId) && HasNonEmpty(SettingKeys.SpotifyClientSecret))
             score += 1;
@@ -346,19 +602,29 @@ public sealed class CliSettingsService : ILocalSettingsService
             if (string.Equals(key, SettingKeys.TidalRefreshToken, StringComparison.Ordinal))
             {
                 var updated = DecodeSetting<string>(serialized);
-                if (!string.Equals(updated, _initialTidalRefreshToken, StringComparison.Ordinal)
+                var clearingUnreadable = string.IsNullOrWhiteSpace(updated)
+                    && !SecretStorage.CanReadOnCurrentPlatform(_initialTidalRefreshToken);
+                if (!clearingUnreadable
+                    && !string.Equals(updated, _initialTidalRefreshToken, StringComparison.Ordinal)
                     && _warnedRotatedKeys.Add(key))
                 {
-                    rotationWarning = "[fluentdl-cli] Warning: TIDAL rotated its refresh token in memory only (CLI settings are read-only). If TIDAL sign-in stops working, sign in again in FluentDL.";
+                    rotationWarning = string.IsNullOrWhiteSpace(updated)
+                        ? "[fluentdl-cli] Warning: TIDAL cleared its refresh token in memory only (CLI settings are read-only). If TIDAL sign-in stops working, sign in again in FluentDL."
+                        : "[fluentdl-cli] Warning: TIDAL rotated its refresh token in memory only (CLI settings are read-only). If TIDAL sign-in stops working, sign in again in FluentDL.";
                 }
             }
             else if (string.Equals(key, SettingKeys.TidalDownloadSession, StringComparison.Ordinal))
             {
                 var updated = DecodeSetting<string>(serialized);
-                if (!string.Equals(updated, _initialTidalDownloadSession, StringComparison.Ordinal)
+                var clearingUnreadable = string.IsNullOrWhiteSpace(updated)
+                    && !SecretStorage.CanReadOnCurrentPlatform(_initialTidalDownloadSession);
+                if (!clearingUnreadable
+                    && !string.Equals(updated, _initialTidalDownloadSession, StringComparison.Ordinal)
                     && _warnedRotatedKeys.Add(key))
                 {
-                    rotationWarning = "[fluentdl-cli] Warning: TIDAL rotated its session token in memory only (CLI settings are read-only). If TIDAL sign-in stops working, sign in again in FluentDL.";
+                    rotationWarning = string.IsNullOrWhiteSpace(updated)
+                        ? "[fluentdl-cli] Warning: TIDAL cleared its session token in memory only (CLI settings are read-only). If TIDAL sign-in stops working, sign in again in FluentDL."
+                        : "[fluentdl-cli] Warning: TIDAL rotated its session token in memory only (CLI settings are read-only). If TIDAL sign-in stops working, sign in again in FluentDL.";
                 }
             }
             else if (string.Equals(key, SettingKeys.SpotifyUserSession, StringComparison.Ordinal))
@@ -369,7 +635,7 @@ public sealed class CliSettingsService : ILocalSettingsService
                 {
                     if (string.IsNullOrWhiteSpace(updated))
                     {
-                        if (_warnedRotatedKeys.Add(key))
+                        if (SecretStorage.CanReadOnCurrentPlatform(_initialSpotifyUserSession) && _warnedRotatedKeys.Add(key))
                             rotationWarning = "[fluentdl-cli] Warning: Spotify cleared its user session in memory only (CLI settings are read-only). If Spotify playlist access stops working, sign in again in FluentDL.";
                     }
                     else
@@ -430,7 +696,8 @@ public sealed class CliSettingsService : ILocalSettingsService
         var tidalRefreshToken = await ReadSettingAsync<string>(SettingKeys.TidalRefreshToken);
         var tidalClientId = await ReadSettingAsync<string>(SettingKeys.TidalClientId);
         var tidalClientSecret = await ReadSettingAsync<string>(SettingKeys.TidalClientSecret);
-        var hasTidalCredentials = !string.IsNullOrWhiteSpace(tidalDownloadSession) || !string.IsNullOrWhiteSpace(tidalRefreshToken);
+        var hasTidalCredentials = SecretStorage.CanReadOnCurrentPlatform(tidalDownloadSession)
+            || SecretStorage.CanReadOnCurrentPlatform(tidalRefreshToken);
         var hasTidalOwnApp = !string.IsNullOrWhiteSpace(tidalClientId) && !string.IsNullOrWhiteSpace(tidalClientSecret);
         var hasTidalCatalog = hasTidalCredentials || hasTidalOwnApp || HasBuiltInTidalCatalogCredentials();
 
@@ -441,7 +708,7 @@ public sealed class CliSettingsService : ILocalSettingsService
         var spotifyClientSecret = await ReadSettingAsync<string>(SettingKeys.SpotifyClientSecret);
         var spotifyUserSession = await ReadSettingAsync<string>(SettingKeys.SpotifyUserSession);
         var hasSpotify = !string.IsNullOrWhiteSpace(spotifyClientId) && !string.IsNullOrWhiteSpace(spotifyClientSecret);
-        var hasSpotifyUser = hasSpotify && !string.IsNullOrWhiteSpace(spotifyUserSession);
+        var hasSpotifyUser = hasSpotify && SecretStorage.CanReadOnCurrentPlatform(spotifyUserSession);
 
         var useYtdlp = await ReadSettingAsync<bool>(SettingKeys.UseYtdlp);
         var youtubeAvailable = ffmpegAvailable || useYtdlp;
@@ -464,7 +731,9 @@ public sealed class CliSettingsService : ILocalSettingsService
             YoutubeAvailable: youtubeAvailable,
             YoutubeNote: YoutubeAvailabilityNote,
             HasDownloadDirectory: hasDownloadDir,
-            FfmpegAvailable: ffmpegAvailable);
+            FfmpegAvailable: ffmpegAvailable,
+            EnvironmentOverrides: EnvironmentOverrides,
+            OverlayPath: OverlayPath);
     }
 
     public override string ToString() => $"CliSettingsService {{ Source = {SourceKind}, Values = (hidden) }}";
@@ -513,6 +782,7 @@ public sealed class CliSettingsService : ILocalSettingsService
 
     private static Dictionary<string, string> ReadCurrentMsixLocalSettings()
     {
+#if WINDOWS
         var result = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var kvp in ApplicationData.Current.LocalSettings.Values)
         {
@@ -522,6 +792,9 @@ public sealed class CliSettingsService : ILocalSettingsService
                 result[kvp.Key] = JsonConvert.SerializeObject(kvp.Value);
         }
         return result;
+#else
+        throw new PlatformNotSupportedException("MSIX ApplicationData is only available in the Windows build of fluentdl-cli.");
+#endif
     }
 
     private static string? ReadDecodedStringUnsafe(IReadOnlyDictionary<string, string> values, string key) =>
@@ -529,14 +802,14 @@ public sealed class CliSettingsService : ILocalSettingsService
             ? DecodeSetting<string>(raw)
             : null;
 
-    private static string? TryHashSpotifyRefreshToken(string? protectedBase64)
+    private static string? TryHashSpotifyRefreshToken(string? protectedValue)
     {
-        if (string.IsNullOrWhiteSpace(protectedBase64) || !OperatingSystem.IsWindows())
+        if (string.IsNullOrWhiteSpace(protectedValue))
             return null;
 
         try
         {
-            var bytes = ProtectedData.Unprotect(Convert.FromBase64String(protectedBase64), SpotifySessionEntropy, DataProtectionScope.CurrentUser);
+            var bytes = SecretStorage.Unprotect(protectedValue, SpotifySessionEntropy);
             try
             {
                 using var doc = JsonDocument.Parse(bytes);
@@ -555,7 +828,7 @@ public sealed class CliSettingsService : ILocalSettingsService
         }
         catch
         {
-            // Ignore unreadable or non-DPAPI values.
+            // Ignore unreadable values (another user's DPAPI data, DPAPI data on Linux or macOS, or damaged values).
         }
 
         return null;
@@ -569,6 +842,7 @@ public sealed class CliSettingsService : ILocalSettingsService
 
     public static string? GetCurrentPackageFamilyName()
     {
+#if WINDOWS
         if (!IsPackagedMsix())
             return null;
 
@@ -580,14 +854,28 @@ public sealed class CliSettingsService : ILocalSettingsService
         {
             return null;
         }
+#else
+        return null;
+#endif
     }
 
+    [SupportedOSPlatform("windows")]
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern int GetCurrentPackageFullName(ref int packageFullNameLength, StringBuilder? packageFullName);
 
     public static bool IsPackagedMsix()
     {
-        var length = 0;
-        return GetCurrentPackageFullName(ref length, null) != 15700;
+        if (!OperatingSystem.IsWindows())
+            return false;
+
+        try
+        {
+            var length = 0;
+            return GetCurrentPackageFullName(ref length, null) != 15700;
+        }
+        catch (EntryPointNotFoundException)
+        {
+            return false;
+        }
     }
 }

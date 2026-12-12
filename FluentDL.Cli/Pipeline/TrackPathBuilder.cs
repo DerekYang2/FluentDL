@@ -24,6 +24,14 @@ public static class TrackPathBuilder
         "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
     };
 
+    // Windows' invalid file name characters on every platform, so Linux and macOS downloads get the same names as
+    // Windows ones and stay valid when copied to NTFS or exFAT drives.
+    private static readonly char[] InvalidFileNameChars =
+    [
+        .. Enumerable.Range(0, 32).Select(i => (char)i),
+        '"', '<', '>', '|', ':', '*', '?', '\\', '/',
+    ];
+
     /// <summary>
     /// Output directory precedence:
     /// 1. Explicit <c>--out</c> directory.
@@ -114,8 +122,7 @@ public static class TrackPathBuilder
 
     public static string GetSafeFilename(string filename)
     {
-        var invalid = Path.GetInvalidFileNameChars();
-        var cleaned = string.Join("_", (filename ?? string.Empty).Trim().Split(invalid));
+        var cleaned = string.Join("_", (filename ?? string.Empty).Trim().Split(InvalidFileNameChars));
         cleaned = cleaned.Trim().TrimEnd('.', ' ');
 
         if (cleaned.Length > MaxFileNameLength)

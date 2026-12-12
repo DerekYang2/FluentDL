@@ -16,6 +16,7 @@ internal static class Program
     private static readonly JsonSerializerOptions PrettyJsonOptions = new()
     {
         WriteIndented = true,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
     public static async Task<int> Main(string[] args)
@@ -43,6 +44,15 @@ internal static class Program
         {
             stdout.WriteLine(CliArguments.HelpText);
             return 0;
+        }
+
+        if (options.Command is CliCommandKind.ConfigPath or CliCommandKind.ConfigSet or CliCommandKind.ConfigUnset or CliCommandKind.ConfigShow)
+        {
+            return await CliConfigCommands.RunAsync(
+                options,
+                stdout,
+                Console.Error,
+                openStdin: () => new StreamReader(Console.OpenStandardInput(), Utf8NoBom, detectEncodingFromByteOrderMarks: true));
         }
 
         // Best-effort sweep of stale staging and settings-hive directories left behind by killed runs.
@@ -138,13 +148,14 @@ internal static class Program
             var errorReport = new CheckSettingsReport(
                 Loaded: false,
                 Source: SettingsSourceKinds.None,
-                Path: options.SettingsPath,
+                Path: options.SettingsPath ?? Environment.GetEnvironmentVariable(CliConfigStore.SettingsPathEnvironmentVariable),
                 Hint: ex.Message,
                 Sources: new CheckSettingsSourcesReport(Qobuz: false, Tidal: false, TidalCatalog: false, Deezer: false, Spotify: false, SpotifyUser: false),
                 YoutubeAvailable: ffmpegAvailable,
                 YoutubeNote: CliSettingsService.YoutubeAvailabilityNote,
                 HasDownloadDirectory: false,
-                FfmpegAvailable: ffmpegAvailable);
+                FfmpegAvailable: ffmpegAvailable,
+                EnvironmentOverrides: []);
             stdout.WriteLine(JsonSerializer.Serialize(errorReport, PrettyJsonOptions));
             return 1;
         }
@@ -300,9 +311,10 @@ internal static class Program
             resolvedYtdlp = YtDlpStreamHelper.LocateYtDlpExecutable(options.YtdlpPath, configuredYtdlp);
             if (resolvedYtdlp is null)
             {
+                var exe = YtDlpStreamHelper.ExecutableName;
                 var reason = !string.IsNullOrWhiteSpace(options.YtdlpPath)
-                    ? $"yt-dlp.exe not found at explicit --ytdlp path '{options.YtdlpPath}'."
-                    : "yt-dlp.exe not found. Pass --ytdlp <path>, configure ytdlp_path in FluentDL, or add yt-dlp.exe to PATH.";
+                    ? $"{exe} not found at explicit --ytdlp path '{options.YtdlpPath}'."
+                    : $"{exe} not found. Pass --ytdlp <path>, run 'fluentdl-cli config set ytdlp-path <path>', set FLUENTDL_YTDLP_PATH, or add {exe} to PATH.";
                 stderr.WriteLine($"[fluentdl-cli] {reason}");
                 var missingReport = new UpdateYtdlpReport(
                     Updated: false,

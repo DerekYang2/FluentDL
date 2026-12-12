@@ -17,14 +17,18 @@ public class ReplayGainScannerTests
     [ClassInitialize]
     public static void FindFfmpeg(TestContext context)
     {
-        var runtime = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "win-arm64" : "win-x64";
-        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
+        if (OperatingSystem.IsWindows())
         {
-            var candidate = Path.Combine(directory.FullName, "FluentDL", "Assets", "ffmpeg", runtime, "ffmpeg.exe");
-            if (File.Exists(candidate))
+            var runtime = RuntimeInformation.ProcessArchitecture == Architecture.Arm64 ? "win-arm64" : "win-x64";
+            for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
             {
-                ffmpeg = candidate;
-                break;
+                var candidate = Path.Combine(directory.FullName, "FluentDL", "Assets", "ffmpeg", runtime, "ffmpeg.exe");
+                // Ignore small Git LFS pointer files when LFS assets were not pulled.
+                if (File.Exists(candidate) && new FileInfo(candidate).Length > 100_000)
+                {
+                    ffmpeg = candidate;
+                    break;
+                }
             }
         }
         if (ffmpeg is not null) GlobalFFOptions.Configure(options => options.BinaryFolder = Path.GetDirectoryName(ffmpeg)!);

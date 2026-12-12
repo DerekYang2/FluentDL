@@ -13,6 +13,10 @@ public enum CliCommandKind
     PlaylistsTracks,
     Search,
     Match,
+    ConfigPath,
+    ConfigSet,
+    ConfigUnset,
+    ConfigShow,
 }
 
 public enum CliQuality
@@ -46,7 +50,10 @@ public sealed record CliOptions(
     string? Album = null,
     string? Isrc = null,
     int? DurationMs = null,
-    int Limit = 10);
+    int Limit = 10,
+    string? ConfigKey = null,
+    string? ConfigValue = null,
+    bool ConfigFromStdin = false);
 
 public sealed record CliParseResult(CliOptions? Options, string? Error)
 {
@@ -122,6 +129,10 @@ public static class CliArguments
           fluentdl-cli playlists tracks [options]
           fluentdl-cli check-settings [--settings <path>]
           fluentdl-cli update-ytdlp [--ytdlp <path>] [--settings <path>]
+          fluentdl-cli config path [--settings <path>]
+          fluentdl-cli config set <key> [<value>] [--stdin] [--settings <path>]
+          fluentdl-cli config unset <key> [--settings <path>]
+          fluentdl-cli config show [--settings <path>]
           fluentdl-cli --help
 
         Commands:
@@ -137,7 +148,12 @@ public static class CliArguments
                               or from a JSON request on stdin) as JSON or streaming JSONL.
           check-settings      Report where FluentDL settings are loaded from and which sources
                               have credentials configured (booleans only, no secrets).
-          update-ytdlp        Locate yt-dlp.exe and run self-update (-U), emitting a JSON report.
+          update-ytdlp        Locate yt-dlp and run self-update (-U), emitting a JSON report.
+          config path         Print the CLI settings file path and whether it exists.
+          config set          Save a setting in the CLI settings file. Pass the value as an argument
+                              or with --stdin (keeps secrets out of shell history). Never prints values.
+          config unset        Remove a setting from the CLI settings file.
+          config show         Print the CLI settings. Secret keys are shown only as true/false.
 
         Options for download:
           --sources <list>    Comma-separated source order (default: qobuz,tidal,deezer).
@@ -161,7 +177,7 @@ public static class CliArguments
           --quality <mode>    Download quality: lossless or mp3 (default: lossless).
           --allow-lossy       Allow lossy fallback when --quality lossless is requested.
           --prefer-ytdlp      Prefer yt-dlp for YouTube preview/smartShuffle streaming.
-          --ytdlp <path>      Explicit path to yt-dlp.exe (or directory containing it).
+          --ytdlp <path>      Explicit path to yt-dlp (or a directory containing it).
           --settings <path>   Explicit FluentDL LocalSettings.json or Settings Export JSON path.
           --strict-isrc       Match tracks by ISRC only when resolving across sources.
           -h, --help          Show this help text.
@@ -206,15 +222,34 @@ public static class CliArguments
           -h, --help            Show this help text.
 
         Options for update-ytdlp:
-          --ytdlp <path>      Explicit path to yt-dlp.exe (or directory containing it).
+          --ytdlp <path>      Explicit path to yt-dlp (or a directory containing it).
           --settings <path>   Explicit FluentDL LocalSettings.json or Settings Export JSON path.
           -h, --help          Show this help text.
+
+        Options for config:
+          --settings <path>   Use this settings file instead of the default CLI settings file.
+          --stdin             (set) Read the value from stdin instead of the command line.
+          Keys: deezer-arl, qobuz-user-id, qobuz-auth-token, qobuz-app-id, qobuz-app-secret,
+                spotify-client-id, spotify-client-secret, tidal-client-id, tidal-client-secret,
+                download-dir, ffmpeg-path, ytdlp-path, file-wildcard, subfolders, replaygain
+
+        Settings:
+          Without --settings, fluentdl-cli reads the file named by FLUENTDL_SETTINGS_PATH, or else the
+          CLI settings file and, on Windows, FluentDL's own settings (whichever has the most sign-ins):
+            Windows   %APPDATA%\fluentdl-cli\settings.json
+            macOS     ~/Library/Application Support/fluentdl-cli/settings.json
+            Linux     $XDG_CONFIG_HOME/fluentdl-cli/settings.json (default ~/.config/fluentdl-cli)
+          These environment variables override the loaded settings for one run without saving them:
+            FLUENTDL_DEEZER_ARL, FLUENTDL_QOBUZ_USER_ID, FLUENTDL_QOBUZ_AUTH_TOKEN, FLUENTDL_QOBUZ_APP_ID,
+            FLUENTDL_QOBUZ_APP_SECRET, FLUENTDL_SPOTIFY_CLIENT_ID, FLUENTDL_SPOTIFY_CLIENT_SECRET,
+            FLUENTDL_TIDAL_CLIENT_ID, FLUENTDL_TIDAL_CLIENT_SECRET, FLUENTDL_FFMPEG_PATH,
+            FLUENTDL_YTDLP_PATH, FLUENTDL_DOWNLOAD_DIR
         """;
 
     public static CliParseResult Parse(string[] args)
     {
         if (args.Length == 0)
-            return new CliParseResult(null, "Missing command. Use 'download', 'stream', 'search', 'match', 'playlists', 'check-settings', 'update-ytdlp', or '--help'.");
+            return new CliParseResult(null, "Missing command. Use 'download', 'stream', 'search', 'match', 'playlists', 'check-settings', 'update-ytdlp', 'config', or '--help'.");
 
         var first = args[0].Trim();
         if (IsHelpToken(first))
@@ -241,7 +276,144 @@ public static class CliArguments
         if (string.Equals(first, "update-ytdlp", StringComparison.OrdinalIgnoreCase))
             return ParseUpdateYtdlp(args[1..]);
 
-        return new CliParseResult(null, $"Unknown command '{first}'. Use 'download', 'stream', 'search', 'match', 'playlists', 'check-settings', 'update-ytdlp', or '--help'.");
+        if (string.Equals(first, "config", StringComparison.OrdinalIgnoreCase))
+            return ParseConfig(args[1..]);
+
+        return new CliParseResult(null, $"Unknown command '{first}'. Use 'download', 'stream', 'search', 'match', 'playlists', 'check-settings', 'update-ytdlp', 'config', or '--help'.");
+    }
+
+    private static CliParseResult ParseConfig(string[] args)
+    {
+        if (args.Length == 0)
+            return new CliParseResult(null, "Missing subcommand for 'config'. Use 'config path', 'config set', 'config unset', 'config show', or 'config --help'.");
+
+        var sub = args[0].Trim();
+        if (IsHelpToken(sub))
+            return Success(CliCommandKind.Help);
+
+        CliCommandKind kind;
+        int expectedPositionals;
+        if (string.Equals(sub, "path", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = CliCommandKind.ConfigPath;
+            expectedPositionals = 0;
+        }
+        else if (string.Equals(sub, "show", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = CliCommandKind.ConfigShow;
+            expectedPositionals = 0;
+        }
+        else if (string.Equals(sub, "set", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = CliCommandKind.ConfigSet;
+            expectedPositionals = 2;
+        }
+        else if (string.Equals(sub, "unset", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = CliCommandKind.ConfigUnset;
+            expectedPositionals = 1;
+        }
+        else
+        {
+            return new CliParseResult(null, $"Unknown config subcommand '{sub}'. Use 'config path', 'config set', 'config unset', or 'config show'.");
+        }
+
+        var rest = args[1..];
+        string? settingsPath = null;
+        var fromStdin = false;
+        var endOfOptions = false;
+        var positionals = new List<string>();
+
+        bool IsSecretValueContext() =>
+            kind == CliCommandKind.ConfigSet
+            && positionals.Count >= 1
+            && Settings.CliConfigStore.TryGetKey(positionals[0], out var secretKey)
+            && secretKey.IsSecret;
+
+        for (var i = 0; i < rest.Length; i++)
+        {
+            var token = rest[i];
+            if (!endOfOptions)
+            {
+                if (token == "--")
+                {
+                    endOfOptions = true;
+                    continue;
+                }
+
+                var isHelpFlag = string.Equals(token, "-h", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(token, "--help", StringComparison.OrdinalIgnoreCase);
+                if (isHelpFlag || (positionals.Count == 0 && IsHelpToken(token)))
+                    return Success(CliCommandKind.Help);
+
+                if (TryReadValueOption(rest, ref i, "--settings", out var rawSettings, out var error))
+                {
+                    if (error is not null) return new CliParseResult(null, error);
+                    settingsPath = rawSettings;
+                    continue;
+                }
+
+                if (kind == CliCommandKind.ConfigSet && string.Equals(token, "--stdin", StringComparison.OrdinalIgnoreCase))
+                {
+                    fromStdin = true;
+                    continue;
+                }
+
+                if (token.StartsWith('-') && token.Length > 1)
+                {
+                    if (IsSecretValueContext())
+                        return new CliParseResult(null, "Unknown option for config set. If the value starts with '-', pass '--' before it or use '--stdin'.");
+                    return new CliParseResult(null, $"Unknown option '{token}' for config {sub.ToLowerInvariant()}.");
+                }
+            }
+
+            positionals.Add(token);
+        }
+
+        string? key = null;
+        string? value = null;
+        if (kind is CliCommandKind.ConfigSet or CliCommandKind.ConfigUnset)
+        {
+            if (positionals.Count == 0)
+                return new CliParseResult(null, $"Missing key for 'config {sub.ToLowerInvariant()}'. Supported keys: {Settings.CliConfigStore.KeyNames}.");
+
+            if (!Settings.CliConfigStore.TryGetKey(positionals[0], out var configKey))
+                return new CliParseResult(null, $"Unknown config key '{positionals[0]}'. Supported keys: {Settings.CliConfigStore.KeyNames}.");
+            key = configKey.Name;
+
+            if (kind == CliCommandKind.ConfigSet)
+            {
+                if (positionals.Count > 1)
+                    value = positionals[1];
+
+                if (fromStdin && value is not null)
+                    return new CliParseResult(null, "Pass the value either as an argument or with --stdin, not both.");
+                if (!fromStdin && value is null)
+                    return new CliParseResult(null, $"Missing value for 'config set {key}'. Pass it as an argument or use --stdin.");
+            }
+        }
+
+        if (positionals.Count > expectedPositionals)
+        {
+            if (IsSecretValueContext())
+                return new CliParseResult(null, "Unexpected argument for config set.");
+            return new CliParseResult(null, $"Unexpected argument '{positionals[expectedPositionals]}' for config {sub.ToLowerInvariant()}.");
+        }
+
+        return new CliParseResult(
+            new CliOptions(
+                Command: kind,
+                Sources: DefaultSources,
+                Quality: CliQuality.Lossless,
+                OutputDirectory: null,
+                SettingsPath: settingsPath,
+                RemoveDone: false,
+                StrictIsrc: false,
+                DryRun: false,
+                ConfigKey: key,
+                ConfigValue: value,
+                ConfigFromStdin: fromStdin),
+            null);
     }
 
     private static CliParseResult ParseCheckSettings(string[] args)

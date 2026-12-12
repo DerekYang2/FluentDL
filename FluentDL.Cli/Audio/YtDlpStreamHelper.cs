@@ -35,8 +35,8 @@ public interface IYtDlpStreamClient
 }
 
 /// <summary>
-/// Resolves <c>yt-dlp.exe</c>, extracts preview stream URLs, downloads YouTube audio directly into a
-/// caller-owned staging directory, and updates <c>yt-dlp.exe</c> with safe argument handling and process-tree cleanup.
+/// Resolves <c>yt-dlp</c> (<c>yt-dlp.exe</c> on Windows), extracts preview stream URLs, downloads YouTube audio directly into a
+/// caller-owned staging directory, and updates yt-dlp with safe argument handling and process-tree cleanup.
 /// </summary>
 public sealed partial class YtDlpStreamHelper : IYtDlpStreamClient
 {
@@ -90,24 +90,37 @@ public sealed partial class YtDlpStreamHelper : IYtDlpStreamClient
             AppContext.BaseDirectory,
             Environment.GetEnvironmentVariable("PATH"));
 
+    public static string ExecutableName => OperatingSystem.IsWindows() ? "yt-dlp.exe" : "yt-dlp";
+
+    /// <summary>
+    /// Resolves yt-dlp from the explicit <c>--ytdlp</c> path (strictly), then the configured setting, the bundled
+    /// <c>Assets/yt-dlp</c> folder, the executable folder, and finally every fully qualified PATH entry.
+    /// </summary>
     internal static string? LocateYtDlpExecutable(
         string? explicitPath,
         string? configuredSettingPath,
         string? baseDirectory,
-        string? pathEnv)
+        string? pathEnv,
+        string? executableName = null)
     {
+        var exe = executableName ?? ExecutableName;
+
         // When the caller explicitly pins --ytdlp <path>, honor that override strictly and do not fall back to PATH.
         if (!string.IsNullOrWhiteSpace(explicitPath))
-            return TryResolveExecutableCandidate(explicitPath, allowRelative: true);
+            return TryResolveExecutableCandidate(explicitPath, allowRelative: true, exe);
 
-        if (TryResolveExecutableCandidate(configuredSettingPath, allowRelative: false) is { } fromSetting)
+        if (TryResolveExecutableCandidate(configuredSettingPath, allowRelative: false, exe) is { } fromSetting)
             return fromSetting;
 
         if (!string.IsNullOrWhiteSpace(baseDirectory))
         {
-            var bundled = Path.Combine(baseDirectory, "Assets", "yt-dlp", "yt-dlp.exe");
-            if (File.Exists(bundled))
+            var bundled = Path.Combine(baseDirectory, "Assets", "yt-dlp", exe);
+            if (CliAudioConverter.IsExecutableFile(bundled))
                 return Path.GetFullPath(bundled);
+
+            var besideCli = Path.Combine(baseDirectory, exe);
+            if (CliAudioConverter.IsExecutableFile(besideCli))
+                return Path.GetFullPath(besideCli);
         }
 
         if (!string.IsNullOrWhiteSpace(pathEnv))
@@ -118,8 +131,8 @@ public sealed partial class YtDlpStreamHelper : IYtDlpStreamClient
                 if (string.IsNullOrEmpty(unquoted) || !Path.IsPathFullyQualified(unquoted))
                     continue;
 
-                var candidate = Path.Combine(unquoted, "yt-dlp.exe");
-                if (File.Exists(candidate))
+                var candidate = Path.Combine(unquoted, exe);
+                if (CliAudioConverter.IsExecutableFile(candidate))
                     return Path.GetFullPath(candidate);
             }
         }
@@ -127,7 +140,7 @@ public sealed partial class YtDlpStreamHelper : IYtDlpStreamClient
         return null;
     }
 
-    private static string? TryResolveExecutableCandidate(string? raw, bool allowRelative)
+    private static string? TryResolveExecutableCandidate(string? raw, bool allowRelative, string executableName)
     {
         if (string.IsNullOrWhiteSpace(raw))
             return null;
@@ -142,13 +155,13 @@ public sealed partial class YtDlpStreamHelper : IYtDlpStreamClient
         try
         {
             var full = Path.GetFullPath(trimmed);
-            if (File.Exists(full))
+            if (CliAudioConverter.IsExecutableFile(full))
                 return full;
 
             if (Directory.Exists(full))
             {
-                var nested = Path.Combine(full, "yt-dlp.exe");
-                if (File.Exists(nested))
+                var nested = Path.Combine(full, executableName);
+                if (CliAudioConverter.IsExecutableFile(nested))
                     return nested;
             }
         }
@@ -291,7 +304,7 @@ public sealed partial class YtDlpStreamHelper : IYtDlpStreamClient
 
         if (!string.IsNullOrWhiteSpace(ffmpegDirectory)
             && Directory.Exists(ffmpegDirectory)
-            && File.Exists(Path.Combine(ffmpegDirectory, "ffmpeg.exe")))
+            && File.Exists(Path.Combine(ffmpegDirectory, CliAudioConverter.FfmpegExecutableName)))
         {
             args.Add("--ffmpeg-location");
             args.Add(ffmpegDirectory);
@@ -397,21 +410,22 @@ public sealed partial class YtDlpStreamHelper : IYtDlpStreamClient
 
         try
         {
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
             var fullDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directoryPath));
             var fullFile = Path.TrimEndingDirectorySeparator(Path.GetFullPath(filePath));
-            if (string.Equals(fullFile, fullDir, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(fullFile, fullDir, comparison))
                 return false;
 
             var dirPrefix = fullDir.EndsWith(Path.DirectorySeparatorChar)
                 ? fullDir
                 : fullDir + Path.DirectorySeparatorChar;
-            if (!fullFile.StartsWith(dirPrefix, StringComparison.OrdinalIgnoreCase))
+            if (!fullFile.StartsWith(dirPrefix, comparison))
                 return false;
 
             // Reject symlinks/junctions (ReparsePoint) on the target path and every existing intermediate directory inside directoryPath.
             var current = fullFile;
             while (!string.IsNullOrEmpty(current)
-                && !string.Equals(current, fullDir, StringComparison.OrdinalIgnoreCase))
+                && !string.Equals(current, fullDir, comparison))
             {
                 try
                 {
@@ -429,7 +443,7 @@ public sealed partial class YtDlpStreamHelper : IYtDlpStreamClient
                 }
 
                 var parent = Path.GetDirectoryName(current);
-                if (string.IsNullOrEmpty(parent) || string.Equals(parent, current, StringComparison.OrdinalIgnoreCase))
+                if (string.IsNullOrEmpty(parent) || string.Equals(parent, current, comparison))
                     break;
                 current = Path.TrimEndingDirectorySeparator(parent);
             }
@@ -446,7 +460,7 @@ public sealed partial class YtDlpStreamHelper : IYtDlpStreamClient
     {
         if (!IsAvailable)
         {
-            LogDiag("yt-dlp.exe is not available for preview resolution.");
+            LogDiag("yt-dlp is not available for preview resolution.");
             return null;
         }
 
@@ -490,7 +504,7 @@ public sealed partial class YtDlpStreamHelper : IYtDlpStreamClient
     {
         if (!IsAvailable)
         {
-            LogDiag("yt-dlp.exe is not available for Smart Shuffle download.");
+            LogDiag("yt-dlp is not available for Smart Shuffle download.");
             return null;
         }
 
@@ -595,7 +609,7 @@ public sealed partial class YtDlpStreamHelper : IYtDlpStreamClient
         TimeSpan? timeout = null)
     {
         if (string.IsNullOrWhiteSpace(executablePath) || !File.Exists(executablePath))
-            return new YtDlpUpdateResult(false, false, null, null, "yt-dlp.exe not found.", Error: "yt-dlp.exe not found.");
+            return new YtDlpUpdateResult(false, false, null, null, $"{ExecutableName} not found.", Error: $"{ExecutableName} not found.");
 
         var fullPath = Path.GetFullPath(executablePath);
         ProcessRunResult updateRun;

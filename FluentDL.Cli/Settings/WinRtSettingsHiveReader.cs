@@ -22,9 +22,9 @@ public sealed class SettingsHiveChangingException(string hivePath)
 /// Reads WinRT string settings from a packaged MSIX app's <c>Settings\settings.dat</c> hive without modifying the
 /// original files. Copies the hive and its <c>.LOG1</c>/<c>.LOG2</c> transaction logs into a current-user-only
 /// temporary directory, loads the copy read-only via <c>RegLoadAppKeyW</c>, enumerates string values under
-/// <c>LocalState</c> (and the hive root), unloads, and deletes the temporary copy.
+/// <c>LocalState</c> (and the hive root), unloads, and deletes the temporary copy. Loading the hive is Windows-only;
+/// decoding and copying helpers work everywhere.
 /// </summary>
-[SupportedOSPlatform("windows")]
 public static class WinRtSettingsHiveReader
 {
     public const int WinRtStringType = 0x5F5E10C;
@@ -43,6 +43,7 @@ public static class WinRtSettingsHiveReader
 
     private static readonly string?[] Containers = ["LocalState", null];
 
+    [SupportedOSPlatform("windows")]
     public static Dictionary<string, string> ReadAllStrings(string hivePath, string? tempRoot = null)
     {
         var workDir = CliTempStorage.CreateHiveWorkDirectory(tempRoot);
@@ -108,6 +109,7 @@ public static class WinRtSettingsHiveReader
         return data;
     }
 
+    [SupportedOSPlatform("windows")]
     private static Dictionary<string, string> ReadLoaded(string path)
     {
         var result = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -143,6 +145,7 @@ public static class WinRtSettingsHiveReader
         return result;
     }
 
+    [SupportedOSPlatform("windows")]
     private static void EnumerateStrings(SafeRegistryHandle key, Dictionary<string, string> into)
     {
         var nameBuffer = new char[1024];
@@ -239,12 +242,15 @@ public static class WinRtSettingsHiveReader
         }
     }
 
+    [SupportedOSPlatform("windows")]
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern int RegLoadAppKeyW(string lpFile, out SafeRegistryHandle phkResult, int samDesired, int dwOptions, int reserved);
 
+    [SupportedOSPlatform("windows")]
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern int RegOpenKeyExW(SafeRegistryHandle hKey, string lpSubKey, int ulOptions, int samDesired, out SafeRegistryHandle phkResult);
 
+    [SupportedOSPlatform("windows")]
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern int RegEnumValueW(
         SafeRegistryHandle hKey,

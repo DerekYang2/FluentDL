@@ -7,29 +7,34 @@ namespace FluentDL.Cli.Tests;
 
 public sealed class TrackPathBuilderTests
 {
+    private static readonly string Root = Path.GetPathRoot(Path.GetTempPath())!;
+
+    private static string Rooted(params string[] parts) => Path.Combine([Root, .. parts]);
+
     [Fact]
     public async Task ResolveOutputDirectory_RespectsPrecedence()
     {
         var settings = CliSettingsService.CreateInMemory(new Dictionary<string, string>
         {
-            [CliSettingKeys.DownloadDirectory] = "\"C:\\\\FromSettings\"",
+            [CliSettingKeys.DownloadDirectory] = Newtonsoft.Json.JsonConvert.SerializeObject(Rooted("FromSettings")),
         });
 
         // 1. --out wins over everything
         var fromCli = await TrackPathBuilder.ResolveOutputDirectoryAsync(
-            @"C:\FromCli",
-            [@"C:\FromHydrate"],
+            Rooted("FromCli"),
+            [Rooted("FromHydrate")],
             settings,
             directoryExists: _ => true);
-        Assert.Equal(@"C:\FromCli", fromCli);
+        Assert.Equal(Rooted("FromCli"), fromCli);
 
         // 2. First existing entry in musicFolders wins over FluentDL settings
+        var existing = Rooted("ExistingMusic");
         var fromHydrate = await TrackPathBuilder.ResolveOutputDirectoryAsync(
             null,
-            [@"Z:\MissingDrive\Music", @"C:\ExistingMusic"],
+            [Rooted("MissingDrive", "Music"), existing],
             settings,
-            directoryExists: p => p.Equals(@"C:\ExistingMusic", StringComparison.OrdinalIgnoreCase));
-        Assert.Equal(@"C:\ExistingMusic", fromHydrate);
+            directoryExists: p => p.Equals(existing, StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(existing, fromHydrate);
 
         // 3. FluentDL saved download_directory wins when musicFolders is empty
         var fromSaved = await TrackPathBuilder.ResolveOutputDirectoryAsync(
@@ -37,7 +42,23 @@ public sealed class TrackPathBuilderTests
             [],
             settings,
             directoryExists: _ => false);
-        Assert.Equal(@"C:\FromSettings", fromSaved);
+        Assert.Equal(Rooted("FromSettings"), fromSaved);
+    }
+
+    [WindowsFact]
+    public async Task ResolveOutputDirectory_SkipsMusicFoldersOnMissingWindowsDrives()
+    {
+        var settings = CliSettingsService.CreateInMemory(new Dictionary<string, string>
+        {
+            [CliSettingKeys.DownloadDirectory] = "\"C:\\\\FromSettings\"",
+        });
+
+        var fromHydrate = await TrackPathBuilder.ResolveOutputDirectoryAsync(
+            null,
+            [@"Z:\MissingDrive\Music", @"C:\ExistingMusic"],
+            settings,
+            directoryExists: p => p.Equals(@"C:\ExistingMusic", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(@"C:\ExistingMusic", fromHydrate);
     }
 
     [Fact]
@@ -53,11 +74,12 @@ public sealed class TrackPathBuilderTests
             ReleaseDate = "2024-05-01",
             TrackPosition = "3",
         };
+        var music = Rooted("Music");
 
         // FluentDL default without ISRC: "{position}. {artist} - {title}"
         var defaultSettings = CliSettingsService.CreateInMemory();
-        var defaultPath = await TrackPathBuilder.BuildPathWithoutExtensionAsync(song, @"C:\Music", defaultSettings, createDirectories: false);
-        Assert.Equal(@"C:\Music\3. Artist A - Track_ What_ _ Part_1", defaultPath);
+        var defaultPath = await TrackPathBuilder.BuildPathWithoutExtensionAsync(song, music, defaultSettings, createDirectories: false);
+        Assert.Equal(Path.Combine(music, "3. Artist A - Track_ What_ _ Part_1"), defaultPath);
 
         // FluentDL default with ISRC: "{position}. {artist} - {title} [{isrc}]"
         var songWithIsrc = new SongSearchObject
@@ -71,8 +93,8 @@ public sealed class TrackPathBuilderTests
             TrackPosition = song.TrackPosition,
             Isrc = "TCACS1613932",
         };
-        var defaultIsrcPath = await TrackPathBuilder.BuildPathWithoutExtensionAsync(songWithIsrc, @"C:\Music", defaultSettings, createDirectories: false);
-        Assert.Equal(@"C:\Music\3. Artist A - Track_ What_ _ Part_1 [TCACS1613932]", defaultIsrcPath);
+        var defaultIsrcPath = await TrackPathBuilder.BuildPathWithoutExtensionAsync(songWithIsrc, music, defaultSettings, createDirectories: false);
+        Assert.Equal(Path.Combine(music, "3. Artist A - Track_ What_ _ Part_1 [TCACS1613932]"), defaultIsrcPath);
 
         // Custom subfolder + file wildcard from FluentDL settings
         var wildcardSettings = CliSettingsService.CreateInMemory(new Dictionary<string, string>
@@ -81,8 +103,8 @@ public sealed class TrackPathBuilderTests
             [CliSettingKeys.SubfolderWildcard] = "\"{artist}/{year} - {album}\"",
             [CliSettingKeys.FileWildcard] = "\"{position}. {artist} - {title}\"",
         });
-        var wildcardPath = await TrackPathBuilder.BuildPathWithoutExtensionAsync(song, @"C:\Music", wildcardSettings, createDirectories: false);
-        Assert.Equal(@"C:\Music\Artist A\2024 - Album _Deluxe_\3. Artist A - Track_ What_ _ Part_1", wildcardPath);
+        var wildcardPath = await TrackPathBuilder.BuildPathWithoutExtensionAsync(song, music, wildcardSettings, createDirectories: false);
+        Assert.Equal(Path.Combine(music, "Artist A", "2024 - Album _Deluxe_", "3. Artist A - Track_ What_ _ Part_1"), wildcardPath);
     }
 
     [Fact]

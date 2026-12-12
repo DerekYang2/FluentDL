@@ -467,8 +467,14 @@ public sealed class TidalApi
         }
     }
 
-    private async Task<string?> ReadRefreshTokenAsync() =>
-        await settings.ReadSettingAsync<string>(SettingKeys.TidalRefreshToken) is { Length: > 0 } saved ? Unprotect(saved) : null;
+    private async Task<string?> ReadRefreshTokenAsync()
+    {
+        var saved = await settings.ReadSettingAsync<string>(SettingKeys.TidalRefreshToken);
+        if (string.IsNullOrWhiteSpace(saved))
+            return null;
+        var unprotected = Unprotect(saved);
+        return string.IsNullOrWhiteSpace(unprotected) ? null : unprotected;
+    }
 
     // Serves the redirect address until the browser comes back to it, then returns the code. Other requests to the
     // port (a favicon) get a 404. The page tells the user to go back to FluentDL.
@@ -548,15 +554,15 @@ public sealed class TidalApi
 
     private static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
-    // The refresh token signs in to the account, so it's saved encrypted for the Windows user (DPAPI).
-    private static string Protect(string value) =>
-        OperatingSystem.IsWindows() ? Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(value), null, DataProtectionScope.CurrentUser)) : "";
+    // The refresh token signs in to the account, so it's saved encrypted for the Windows user (DPAPI). See SecretStorage
+    // for Linux and macOS.
+    private static string Protect(string value) => SecretStorage.ProtectString(value);
 
     private static string? Unprotect(string saved)
     {
         try
         {
-            return OperatingSystem.IsWindows() ? Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(saved), null, DataProtectionScope.CurrentUser)) : null;
+            return SecretStorage.UnprotectString(saved);
         }
         catch (Exception e) when (e is CryptographicException or FormatException)
         {
