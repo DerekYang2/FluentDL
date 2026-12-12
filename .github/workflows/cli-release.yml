@@ -25,10 +25,14 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      skip: ${{ steps.version.outputs.skip }}
     steps:
       - id: version
         name: Check the version
         env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
           VERSION: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
         run: |
           VERSION="${VERSION#cli-v}"
@@ -37,10 +41,26 @@ jobs:
             exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          skip=false
+          tag="cli-v$VERSION"
+          if draft=$(gh release view "$tag" --repo "$GH_REPO" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [[ "$draft" != "true" ]]; then
+              if [[ "$EVENT_NAME" == "push" ]]; then
+                # Publishing a workflow_dispatch draft creates its cli-v* tag, which triggers this tag-push event.
+                echo "::notice::Release $tag is already published; skipping duplicate tag-push build."
+                skip=true
+              else
+                echo "::error::Release $tag is already published, so it won't be replaced."
+                exit 1
+              fi
+            fi
+          fi
+          echo "skip=$skip" >> "$GITHUB_OUTPUT"
 
   tests:
     name: Tests (${{ matrix.runner }})
     needs: version
+    if: needs.version.outputs.skip != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -65,6 +85,7 @@ jobs:
   publish:
     name: Publish (${{ matrix.rid }})
     needs: [version, tests]
+    if: needs.version.outputs.skip != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -199,6 +220,7 @@ jobs:
   release:
     name: Draft release
     needs: [version, publish]
+    if: needs.version.outputs.skip != 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
