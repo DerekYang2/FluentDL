@@ -119,3 +119,18 @@ fluentdl-cli download --input tracks.json --out ~/Music
 - `1`: runtime, configuration, or source connection failure.
 - `2`: invalid CLI arguments, unsupported URL, missing input file, or malformed JSON input.
 - `130`: cancelled (`Ctrl+C`).
+
+## Caveats and notes
+
+- **stdout vs. stderr:** stdout emits only structured JSON or JSONL so pipelines can parse it cleanly. Prompts, token-rotation warnings, and diagnostics always write to stderr.
+- **Existing files are not overwritten:** `fluentdl-cli` forces `overwrite = false` in memory even if FluentDL Desktop has overwrite enabled. Existing tracks report `"Already on disk"` and are skipped. The only automatic replacement is upgrading a previous YouTube fallback file (identified by its embedded YouTube URL tag) when a lossless Qobuz, TIDAL, or Deezer download succeeds.
+- **Spotify is metadata-only:** Spotify is not a download backend. Passing a Spotify track, album, or playlist URL resolves track metadata and ISRCs from Spotify, then downloads from `--sources` (default `qobuz,tidal,deezer`).
+- **Include `--artist` with `--title`:** TIDAL and Deezer require an artist match and reject title-only queries when `--isrc` is absent. Pass `--artist` alongside `--title`, or use `--isrc` or a direct URL.
+- **YouTube lossless gate and encoding:** Under default `--quality lossless`, YouTube is skipped unless you pass `--allow-lossy`, set `--sources youtube` alone, or pass a direct YouTube URL without excluding `youtube` in `--sources`. YouTube FLAC output is encoded as 16-bit / 48 kHz (`-sample_fmt s16`) with the YouTube URL preserved in tags for later lossless upgrades.
+- **Desktop settings stay read-only:** `config set` and `auth login` only ever write to the CLI's own `settings.json` (`%APPDATA%\fluentdl-cli\settings.json`, `~/.config/fluentdl-cli/settings.json`, or `~/Library/Application Support/fluentdl-cli/settings.json`), never to FluentDL Desktop's `LocalSettings.json` or MSIX `settings.dat` hives. On Windows, CLI settings overlay Desktop settings in memory.
+- **OAuth flow specifics:**
+  - `auth login tidal` generates a fresh PKCE state each run, so the pasted `https://tidal.com/android/login/auth?code=...` URL must come from the authorize URL printed by that same invocation. Use `--no-browser` over SSH.
+  - `auth login spotify` requires `spotify-client-id` and `spotify-client-secret` configured first and binds `http://127.0.0.1:5543/callback` (register that exact Redirect URI in your Spotify developer app).
+  - Windows DPAPI session blobs (`tidal_download_session`, `spotify_user_session`) cannot be decrypted on Linux or macOS. Sign in again on the target OS with `auth login`.
+- **Output directory fallback:** If `--out` is omitted, `download` uses `musicFolders[0]` from the JSON payload, then `download-dir` from settings (overridable per run via `FLUENTDL_DOWNLOAD_DIR`).
+- **Values starting with `-`:** Pass `--option=value` for option values starting with `-`, or `--` before the value in `config set <key> -- <value>` (or `--stdin` for secrets).
