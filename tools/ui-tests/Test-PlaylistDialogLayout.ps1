@@ -51,9 +51,11 @@ try {
     Ui @('invoke',$queue.selector) | Out-Null
     Test 'Playlist command remains reachable in a narrow queue' {
         Window 'None'
-        Ui @('wait-for','CreatePlaylistButton','-p','IsOffscreen','--value','False')
+        Ui @('wait-for','QueueMoreActionsButton','-p','IsOffscreen','--value','False')
         Shot '00-narrow-toolbar.png'
     }
+    Ui @('invoke','QueueMoreActionsButton') | Out-Null
+    Ui @('wait-for','CreatePlaylistButton','-t','5000') | Out-Null
     Ui @('invoke','CreatePlaylistButton') | Out-Null
     Test 'Dialog fits an 800x740 window' {
         Window 'None'

@@ -137,6 +137,32 @@ public class QueueItemPersistenceTests
         CollectionAssert.AreEqual(new byte[] { 1, 2, 3 }, (byte[])(await Value(connection, "SELECT Image FROM Items WHERE Hash='local'"))!);
     }
 
+    [TestMethod]
+    public async Task RemoveManyDeletesSelectedRowsAtomicallyAndRollsBackOnError()
+    {
+        await using var connection = await Database();
+        await QueueItemPersistence.SaveMetadataAsync(connection, "one", Metadata("https://example.test/1.jpg", 1));
+        await QueueItemPersistence.SaveMetadataAsync(connection, "two", Metadata("https://example.test/2.jpg", 2));
+        await QueueItemPersistence.SaveMetadataAsync(connection, "three", Metadata("https://example.test/3.jpg", 3));
+
+        using (var trigger = connection.CreateCommand())
+        {
+            trigger.CommandText = "CREATE TRIGGER fail_delete BEFORE DELETE ON Items WHEN OLD.Hash='two' BEGIN SELECT RAISE(ABORT, 'Synthetic delete failure'); END";
+            await trigger.ExecuteNonQueryAsync();
+        }
+        await Assert.ThrowsExceptionAsync<SqliteException>(() => QueueItemPersistence.RemoveManyAsync(connection, new[] { "one", "two" }));
+        Assert.AreEqual(3L, await Value(connection, "SELECT COUNT(*) FROM Items"));
+
+        using (var drop = connection.CreateCommand())
+        {
+            drop.CommandText = "DROP TRIGGER fail_delete";
+            await drop.ExecuteNonQueryAsync();
+        }
+        await QueueItemPersistence.RemoveManyAsync(connection, new[] { "one", "two" });
+        Assert.AreEqual(1L, await Value(connection, "SELECT COUNT(*) FROM Items"));
+        Assert.AreEqual(Metadata("https://example.test/3.jpg", 3), await Value(connection, "SELECT JsonText FROM Items WHERE Hash='three'"));
+    }
+
     private static async Task<SqliteConnection> Database()
     {
         var connection = new SqliteConnection("Data Source=:memory:");

@@ -76,7 +76,7 @@ public static class TextNormalization
     /// <summary>Replaces accented letters with their base letter, for example "é" with "e".</summary>
     public static string RemoveDiacritics(string text)
     {
-        var normalizedString = text.Normalize(NormalizationForm.FormD);
+        var normalizedString = SafeNormalize(text, NormalizationForm.FormD);
         var stringBuilder = new StringBuilder(capacity: normalizedString.Length);
 
         for (int i = 0; i < normalizedString.Length; i++)
@@ -89,9 +89,79 @@ public static class TextNormalization
             }
         }
 
-        return stringBuilder
-            .ToString()
-            .Normalize(NormalizationForm.FormC);
+        return SafeNormalize(stringBuilder.ToString(), NormalizationForm.FormC);
+    }
+
+    /// <summary>
+    /// Composes text, transliterates Cyrillic to Latin, strips diacritics, folds non-decomposing Latin characters, and
+    /// lowercases for accent- and script-insensitive search matching. Tolerates malformed Unicode without throwing.
+    /// </summary>
+    public static string NormalizeSearchText(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return string.Empty;
+        var stripped = RemoveDiacritics(TransliterateCyrillic(SafeNormalize(text, NormalizationForm.FormC)));
+        // A second pass transliterates Cyrillic letters whose decomposed form matched the table only after stripping marks (e.g. ѝ, ў).
+        return FoldSpecialLatin(TransliterateCyrillic(stripped).ToLowerInvariant());
+    }
+
+    private static string FoldSpecialLatin(string text)
+    {
+        if (!text.Any(c => c is 'ø' or 'æ' or 'œ' or 'ł' or 'đ' or 'ß' or 'ı' or 'þ')) return text;
+        var builder = new StringBuilder(text.Length);
+        foreach (var c in text)
+        {
+            switch (c)
+            {
+                case 'ø': builder.Append('o'); break;
+                case 'æ': builder.Append("ae"); break;
+                case 'œ': builder.Append("oe"); break;
+                case 'ł': builder.Append('l'); break;
+                case 'đ': builder.Append('d'); break;
+                case 'ß': builder.Append("ss"); break;
+                case 'ı': builder.Append('i'); break;
+                case 'þ': builder.Append("th"); break;
+                default: builder.Append(c); break;
+            }
+        }
+        return builder.ToString();
+    }
+
+    private static string SafeNormalize(string text, NormalizationForm form)
+    {
+        if (string.IsNullOrEmpty(text)) return string.Empty;
+        try
+        {
+            return text.Normalize(form);
+        }
+        catch (ArgumentException)
+        {
+            var cleaned = new StringBuilder(text.Length);
+            for (var i = 0; i < text.Length; i++)
+            {
+                var c = text[i];
+                if (char.IsHighSurrogate(c))
+                {
+                    if (i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]))
+                    {
+                        var codePoint = char.ConvertToUtf32(c, text[i + 1]);
+                        if ((codePoint & 0xFFFF) < 0xFFFE)
+                        {
+                            cleaned.Append(c);
+                            cleaned.Append(text[i + 1]);
+                        }
+                        i++;
+                    }
+                    continue;
+                }
+
+                if (char.IsLowSurrogate(c) || c is '\uFFFE' or '\uFFFF') continue;
+                cleaned.Append(c);
+            }
+
+            var sanitized = cleaned.ToString();
+            try { return sanitized.Normalize(form); }
+            catch (ArgumentException) { return sanitized; }
+        }
     }
 
     /// <summary>

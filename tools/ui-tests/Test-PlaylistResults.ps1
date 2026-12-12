@@ -62,6 +62,8 @@ try {
         }
     }
     Test 'Switching sources updates counts and resets visibility to non-public' {
+        Ui @('invoke','QueueMoreActionsButton')
+        Ui @('wait-for','CreatePlaylistButton','-t','5000')
         Ui @('invoke','CreatePlaylistButton')
         Ui @('wait-for','PlaylistStatusText','--value','Ready.','--contains','-t','10000')
         Choose 'PlaylistSource' 'Deezer'
@@ -84,6 +86,8 @@ try {
     }
     foreach ($scenario in $scenarios) {
         Test "Result screen: $($scenario.Name)" {
+            Ui @('invoke','QueueMoreActionsButton')
+            Ui @('wait-for','CreatePlaylistButton','-t','5000')
             Ui @('invoke','CreatePlaylistButton')
             Ui @('wait-for','PlaylistStatusText','--value','Ready.','--contains','-t','10000')
             Choose 'PlaylistSource' $scenario.Source
@@ -122,6 +126,8 @@ try {
     }
     foreach ($source in @('TIDAL','Deezer','Qobuz')) {
         Test "Append to existing $source playlist and skip duplicates" {
+            Ui @('invoke','QueueMoreActionsButton')
+            Ui @('wait-for','CreatePlaylistButton','-t','5000')
             Ui @('invoke','CreatePlaylistButton')
             Ui @('wait-for','PlaylistStatusText','--value','Ready.','--contains','-t','10000')
             Choose 'PlaylistSource' $source
@@ -161,6 +167,8 @@ try {
             $opened = (Guest 'Get-Content (Join-Path $env:LOCALAPPDATA "Packages\DerekYang2.FluentDL_qy10v4cp46cw8\LocalState\PlaylistUiPreview\opened-uri.txt") -Raw') -join ''
             if ($opened.Trim() -ne $expected) { throw 'Wrong existing playlist navigation target.' }
             Ui @('invoke','CloseButton')
+            Ui @('invoke','QueueMoreActionsButton')
+            Ui @('wait-for','CreatePlaylistButton','-t','5000')
             Ui @('invoke','CreatePlaylistButton')
             Ui @('wait-for','PlaylistStatusText','--value','Ready.','--contains','-t','10000')
             Choose 'PlaylistSource' $source
@@ -176,12 +184,14 @@ try {
     Test 'Toolbar switches every action between labeled and icon-only modes' {
         foreach ($size in @(@{Width=1800;Icon=$false},@{Width=800;Icon=$true})) {
             Checked @('target','exec','sandbox','--','powershell.exe','-NoProfile','-ExecutionPolicy','Bypass','-File',($snapshot.workRoot.TrimEnd('\') + '\PlaylistUi\Window.ps1'),'-AppPid',"$script:AppPid",'-Width',"$($size.Width)",'-Height','776')
-            foreach ($id in @('ConvertDialogOpenButton','DownloadAllButton','CreatePlaylistButton','RestoreQueueButton','ClearButton')) {
+            foreach ($id in @('QueueFilterButton','ConvertDialogOpenButton','DownloadAllButton','ClearButton')) {
                 $button = (Ui @('search',$id,'--json') | ConvertFrom-Json).matches | Select-Object -First 1
                 if (-not $button -or -not $button.name -or $button.isOffscreen) { throw "Missing accessible action $id." }
-                if ($size.Icon -and $button.width -gt 40) { throw "$id still has its label at narrow width." }
+                if ($size.Icon -and $button.width -gt 44) { throw "$id still has its label at narrow width." }
                 if (-not $size.Icon -and $button.width -lt 60) { throw "$id did not restore its label at wide width." }
             }
+            $more = (Ui @('search','QueueMoreActionsButton','--json') | ConvertFrom-Json).matches | Select-Object -First 1
+            if (-not $more -or -not $more.name -or $more.isOffscreen) { throw 'Missing accessible action QueueMoreActionsButton.' }
             Shot $(if ($size.Icon) {'toolbar-narrow.png'} else {'toolbar-wide.png'})
         }
     }
@@ -194,6 +204,8 @@ try {
         if (-not ($matches | Where-Object { $_.type -eq 'ToolTip' -or $_.className -eq 'ToolTip' })) { throw 'Full title tooltip did not appear.' }
     }
     Test 'InfoBar stays first, form fields align and refresh matches the picker' {
+        Ui @('invoke','QueueMoreActionsButton')
+        Ui @('wait-for','CreatePlaylistButton','-t','5000')
         Ui @('invoke','CreatePlaylistButton')
         Ui @('wait-for','PlaylistTarget','-p','IsEnabled','--value','True','-t','10000')
         $bar = (Ui @('search','PlaylistStatus','--json') | ConvertFrom-Json).matches | Select-Object -First 1
