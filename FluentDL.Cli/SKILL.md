@@ -46,11 +46,11 @@ Supported environment overrides (applied read-only for one run):
 
 ```bash
 # Free-text or structured search (JSON output)
-fluentdl-cli search "Rush Over Me" --sources qobuz,tidal,deezer,youtube --limit 5
-fluentdl-cli search --title "Rush Over Me" --artist "Seven Lions" --sources qobuz,tidal,deezer
+fluentdl-cli search "Dreams Fleetwood Mac" --sources qobuz,tidal,deezer,youtube --limit 5
+fluentdl-cli search --title "Dreams" --artist "Fleetwood Mac" --sources qobuz,tidal,deezer
 
 # Match one track across sources (returns per-source match quality, IDs, URLs, duration delta)
-fluentdl-cli match --title "Rush Over Me" --artist "Seven Lions" --isrc TCACS1613932 --sources qobuz,tidal,deezer,youtube
+fluentdl-cli match --title "Dreams" --artist "Fleetwood Mac" --isrc USWB11301111 --sources qobuz,tidal,deezer,youtube
 ```
 
 ## Playlists
@@ -69,13 +69,13 @@ fluentdl-cli playlists tracks --url "https://open.spotify.com/playlist/37i9dQZF1
 
 ```bash
 # Direct URLs (Spotify, TIDAL, Qobuz, Deezer, or YouTube tracks, albums, or playlists)
-fluentdl-cli download "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT" --out ~/Music
-fluentdl-cli download "https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy" --out ~/Music
+fluentdl-cli download "https://open.spotify.com/track/0ofHAoxe9vBkTCp2UQIavz" --out ~/Music
+fluentdl-cli download "https://open.spotify.com/album/1bt6q2SruMsBtcerNVtpZB" --out ~/Music
 fluentdl-cli download "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M" --out ~/Music
 
 # By track metadata or ISRC (include --artist with --title for TIDAL/Deezer matching)
-fluentdl-cli download --title "Rush Over Me" --artist "Seven Lions" --out ~/Music
-fluentdl-cli download --isrc TCACS1613932 --out ~/Music
+fluentdl-cli download --title "Dreams" --artist "Fleetwood Mac" --out ~/Music
+fluentdl-cli download --isrc USWB11301111 --out ~/Music
 
 # Batch download from a JSON file or stdin
 fluentdl-cli download --input tracks.json --out ~/Music
@@ -98,17 +98,18 @@ fluentdl-cli download --input tracks.json --out ~/Music
   "items": [
     {
       "id": 1,
-      "title": "Rush Over Me",
-      "artists": ["Seven Lions", "Illenium", "Said The Sky"],
-      "album": "Rush Over Me",
-      "isrc": "TCACS1613932",
-      "metadataUrl": "https://open.spotify.com/track/...",
+      "title": "Dreams",
+      "artists": ["Fleetwood Mac"],
+      "album": "Rumours",
+      "isrc": "USWB11301111",
+      "metadataUrl": "https://open.spotify.com/track/0ofHAoxe9vBkTCp2UQIavz",
       "youtubeId": "optional11ch"
     }
   ]
 }
 ```
 
+- `id` is any caller-chosen integer used to correlate stdout JSONL `progress`/`done`/`error` events back to that input item (not a streaming-service track ID).
 - Setting `youtubeId` pins a specific YouTube video when falling back to YouTube.
 - Setting `metadataUrl` (a Spotify, TIDAL, Qobuz, or Deezer track URL) tags the downloaded audio with clean catalog metadata and square cover art.
 
