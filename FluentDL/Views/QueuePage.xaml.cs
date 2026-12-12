@@ -13,6 +13,7 @@ using FluentDL.Services.Sources;
 using FluentDL.ViewModels;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Data;
 using Microsoft.UI.Xaml.Input;
@@ -53,6 +54,15 @@ public sealed partial class QueuePage : Page
     private CancellationTokenSource? cancellationTokenSource;
     private readonly ConversionService conversions;
     private readonly DownloadService downloads = App.GetService<DownloadService>();
+    private readonly DispatcherTimer queueFilterTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    private readonly List<CheckBox> queueFilterSourceBoxes = [];
+    private readonly List<CheckBox> queueFilterStatusBoxes = [];
+    private QueueFilterView? queueFilterView;
+    private (string Text, double FontSize, double Width) queueInfoTextWidth;
+    private bool resettingQueueFilter;
+    private bool suppressSelectionChange;
+    private bool modalDialogOpen;
+    private bool queueOperationBusy;
     private bool playlistDialogOpen;
     private bool albumExpansionBusy;
     private bool updatingPreviewLayout;
@@ -63,6 +73,11 @@ public sealed partial class QueuePage : Page
     // One checkbox per source in the clear and conversion dialogs, in catalog order.
     public IReadOnlyList<SourceOption> ClearOptions { get; } = SourceCatalog.All.Select(s => new SourceOption(s) { IsChecked = true }).ToList();
     public IReadOnlyList<SourceOption> ConversionOptions { get; } = SourceCatalog.All.Select(s => new SourceOption(s) { IsChecked = false }).ToList();
+    private bool IsQueueBusy => queueOperationBusy || albumExpansionBusy || playlistDialogOpen || QueueViewModel.IsBulkAdding;
+    private bool IsQueueFiltered => queueFilterView != null;
+    private bool IsShown(QueueObject row) => queueFilterView?.IsShown(row) ?? true;
+    private IReadOnlyList<QueueObject> ShownQueueRows => (IReadOnlyList<QueueObject>?)queueFilterView?.Visible ?? QueueViewModel.Source;
+    private QueueObject[]? filteredClearRows;
 
     private static readonly object _lock = new object();
     private static bool _isConverting = false;
@@ -107,6 +122,7 @@ public sealed partial class QueuePage : Page
         dispatcherTimer.Tick += DispatcherTimer_Tick;
 
         CustomListView.ItemsSource = QueueViewModel.Source;
+        InitializeQueueFilter();
         InitPreviewPanelButtons();
         InitializeAnimations();
         OutputComboBox.ItemsSource = SourceCatalog.All.Select(s => s.DisplayName).ToList();
@@ -128,9 +144,7 @@ public sealed partial class QueuePage : Page
         };
         QueueViewModel.BulkAddProgressChanged += UpdateBulkAddProgress;
         UpdateBulkAddProgress();
-
-        NoItemsText.Visibility = QueueViewModel.Source.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        ClearButton.IsEnabled = QueueViewModel.Source.Count > 0 && !albumExpansionBusy && !QueueViewModel.IsBulkAdding;
+        RefreshQueueSummary();
 
         // Set conversion variables
         successSource = new ConcurrentDictionary<SongSearchObject, (int Queue, int Track)>();
@@ -161,7 +175,6 @@ public sealed partial class QueuePage : Page
         AnimationHelper.AttachSpringDownAnimation(DownloadAllButton, DownloadAllButtonIcon);
         AnimationHelper.AttachSpringRightAnimation(ConvertDialogOpenButton, ConvertDialogOpenIcon);
         AnimationHelper.AttachScaleAnimation(ClearButton, ClearIcon);
-        AnimationHelper.AttachScaleAnimation(RestoreQueueButton, RestoreQueueIcon);
     }
 
     protected async override void OnNavigatedTo(NavigationEventArgs e)
@@ -243,7 +256,7 @@ public sealed partial class QueuePage : Page
         CompactQueueOutputSeparator.Visibility = outputVisibility;
         CompactQueueOutputItem.Visibility = outputVisibility;
         CompactQueueExpandAlbumItem.Visibility = song.IsAlbum ? Visibility.Visible : Visibility.Collapsed;
-        CompactQueueExpandAlbumItem.IsEnabled = !song.IsRunning && !IsConverting && !albumExpansionBusy;
+        CompactQueueExpandAlbumItem.IsEnabled = !song.IsRunning && !IsQueueBusy;
 
         if (e.TryGetPosition(container, out var position))
         {
@@ -291,15 +304,178 @@ public sealed partial class QueuePage : Page
         }
     }
     
+    private void InitializeQueueFilter()
+    {
+        queueFilterTimer.Tick += (_, _) =>
+        {
+            if (QueueViewModel.IsClosing) { queueFilterTimer.Stop(); return; }
+            ApplyPendingQueueFilter();
+        };
+        QueueFilterText.TextChanged += (_, _) =>
+        {
+            if (QueueViewModel.IsClosing || resettingQueueFilter || !QueueFilterButton.IsEnabled) return;
+            queueFilterTimer.Stop();
+            queueFilterTimer.Start();
+        };
+        foreach (var source in SourceCatalog.All)
+        {
+            var box = new CheckBox { Content = source.DisplayName, Tag = source.Id };
+            AutomationProperties.SetAutomationId(box, $"QueueFilterSource_{source.Id}");
+            box.Checked += QueueFilterOption_Changed;
+            box.Unchecked += QueueFilterOption_Changed;
+            queueFilterSourceBoxes.Add(box);
+            QueueFilterSources.Children.Add(box);
+        }
+
+        QueueFilterStatusSuccess.Tag = QueueConversionStatus.Success;
+        QueueFilterStatusWarning.Tag = QueueConversionStatus.Warning;
+        QueueFilterStatusError.Tag = QueueConversionStatus.Error;
+        QueueFilterStatusNone.Tag = QueueConversionStatus.None;
+        queueFilterStatusBoxes.AddRange(new[] { QueueFilterStatusSuccess, QueueFilterStatusWarning, QueueFilterStatusError, QueueFilterStatusNone });
+    }
+
+    private void QueueFilterOption_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!QueueViewModel.IsClosing && !resettingQueueFilter && QueueFilterButton.IsEnabled) ApplyQueueFilter();
+    }
+
+    private void QueueFilterClear_Click(object sender, RoutedEventArgs e)
+    {
+        if (QueueViewModel.IsClosing || !QueueFilterButton.IsEnabled) return;
+        resettingQueueFilter = true;
+        try
+        {
+            QueueFilterText.Text = "";
+            foreach (var box in queueFilterSourceBoxes) box.IsChecked = false;
+            foreach (var box in queueFilterStatusBoxes) box.IsChecked = false;
+        }
+        finally { resettingQueueFilter = false; }
+        ApplyQueueFilter();
+        if (ReferenceEquals(sender, QueueFilterEmptyClear)) QueueFilterButton.Focus(FocusState.Programmatic);
+    }
+
+    private void ApplyPendingQueueFilter()
+    {
+        if (QueueViewModel.IsClosing) { queueFilterTimer.Stop(); return; }
+        if (queueFilterTimer.IsEnabled) ApplyQueueFilter();
+    }
+
+    private void ApplyQueueFilter()
+    {
+        queueFilterTimer.Stop();
+        if (QueueViewModel.IsClosing) return;
+        var sources = queueFilterSourceBoxes.Where(box => box.IsChecked == true).Select(box => (string)box.Tag).ToHashSet();
+        var statuses = queueFilterStatusBoxes.Where(box => box.IsChecked == true).Select(box => (QueueConversionStatus)box.Tag).ToHashSet();
+        var filter = new QueueFilter(QueueFilterText.Text, sources, statuses);
+
+        if (filter.IsEmpty)
+        {
+            if (queueFilterView == null) return;
+            SwapListItemsSource(QueueViewModel.Source, row => QueueViewModel.Source.Contains(row));
+            queueFilterView.Dispose();
+            queueFilterView = null;
+        }
+        else
+        {
+            if (queueFilterView != null && queueFilterView.Filter.Equals(filter)) return;
+            if (queueFilterView == null)
+            {
+                queueFilterView = new QueueFilterView(QueueViewModel.Source, filter);
+                SwapListItemsSource(queueFilterView.Visible, queueFilterView.IsShown);
+            }
+            else
+            {
+                queueFilterView.SetFilter(filter);
+            }
+        }
+
+        QueueFilterBadge.Value = filter.ActiveCount;
+        QueueFilterBadge.Visibility = filter.IsEmpty ? Visibility.Collapsed : Visibility.Visible;
+        AutomationProperties.SetHelpText(QueueFilterButton, filter.IsEmpty ? "" : $"Active filters: {filter.ActiveCount}");
+        ToolTipService.SetToolTip(ConvertDialogOpenButton, filter.IsEmpty ? "Convert tracks to other sources" : "Convert shown tracks to other sources");
+        ToolTipService.SetToolTip(DownloadAllButton, filter.IsEmpty ? "Download all tracks in queue" : "Download shown tracks");
+        CreatePlaylistMenuItem.Text = filter.IsEmpty ? "Upload playlist" : "Upload shown tracks";
+        ToolTipService.SetToolTip(ClearButton, filter.IsEmpty ? "Clear the queue" : "Clear shown items");
+        RefreshQueueSummary();
+        UpdateQueueToolbarLayout();
+    }
+
+    private void SwapListItemsSource(object itemsSource, Func<QueueObject, bool> keepsSelection)
+    {
+        var selected = CustomListView.SelectedItem as QueueObject;
+        var keep = selected != null && keepsSelection(selected);
+        suppressSelectionChange = keep;
+        try
+        {
+            CustomListView.ItemsSource = itemsSource;
+            if (keep)
+            {
+                CustomListView.SelectedItem = selected;
+                CustomListView.ScrollIntoView(selected);
+            }
+        }
+        finally { suppressSelectionChange = false; }
+        if (keep && !ReferenceEquals(CustomListView.SelectedItem, selected))
+        {
+            UpdateQueuePreviewLayout();
+            PreviewPanel.Clear();
+        }
+    }
+
+    private void UpdateQueueActionAvailability()
+    {
+        if (QueueViewModel.IsClosing) return;
+        var idle = !IsQueueBusy;
+        if (!idle)
+        {
+            ApplyPendingQueueFilter();
+            QueueFilterFlyout.Hide();
+            QueueMoreActionsFlyout.Hide();
+        }
+        QueueFilterButton.IsEnabled = QueueFilterEmptyClear.IsEnabled = idle;
+        ConvertDialogOpenButton.IsEnabled = DownloadAllButton.IsEnabled = MoreActionsButton.IsEnabled = idle;
+        CreatePlaylistMenuItem.IsEnabled = RestoreQueueMenuItem.IsEnabled = idle;
+        ClearButton.IsEnabled = ShownQueueRows.Count > 0 && idle;
+        OnQueueSourceChange();
+    }
+
+    private void RefreshQueueSummary()
+    {
+        SetCountText();
+        var queueEmpty = QueueViewModel.Source.Count == 0;
+        var hasRows = ShownQueueRows.Count > 0;
+        NoItemsText.Text = IsQueueFiltered
+            ? (queueEmpty ? "Queue is empty. A filter is still active." : "No tracks match the filter.")
+            : "Add tracks through Search or Local.";
+        NoItemsText.Visibility = hasRows ? Visibility.Collapsed : Visibility.Visible;
+        QueueFilterEmptyClear.Visibility = IsQueueFiltered && !hasRows ? Visibility.Visible : Visibility.Collapsed;
+        ClearButton.IsEnabled = hasRows && !IsQueueBusy;
+    }
+
     private void SetCountText()
     {
         var albums = QueueViewModel.Source.Count(q => q.IsAlbum);
         var tracks = QueueViewModel.Source.Count - albums;
-        CountText.Text = FormatQueueCount(tracks, albums);
+        if (!IsQueueFiltered || QueueViewModel.Source.Count == 0)
+        {
+            CountText.Text = FormatQueueCount(tracks, albums);
+            return;
+        }
+
+        var shownAlbums = ShownQueueRows.Count(q => q.IsAlbum);
+        CountText.Text = FormatQueueCount(ShownQueueRows.Count - shownAlbums, shownAlbums, (tracks, albums));
     }
 
-    internal static string FormatQueueCount(int tracks, int albums)
+    internal static string FormatQueueCount(int tracks, int albums, (int Tracks, int Albums)? totals = null)
     {
+        if (totals is { } total)
+        {
+            var tracksText = $"{tracks} of {total.Tracks} {(total.Tracks == 1 ? "track" : "tracks")}";
+            var albumsText = $"{albums} of {total.Albums} {(total.Albums == 1 ? "album" : "albums")}";
+            if (total.Albums == 0) return tracksText;
+            return total.Tracks == 0 ? albumsText : $"{tracksText}, {albumsText}";
+        }
+
         if (tracks == 0 && albums == 0) return "No tracks";
         var parts = new List<string>();
         if (tracks > 0) parts.Add(tracks == 1 ? "1 track" : $"{tracks} tracks");
@@ -319,16 +495,16 @@ public sealed partial class QueuePage : Page
         {
             if (QueueViewModel.IsClosing) return;
             queueRefreshPending = false;
-            SetCountText();
-            NoItemsText.Visibility = QueueViewModel.Source.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-            ClearButton.IsEnabled = QueueViewModel.Source.Count > 0 && !albumExpansionBusy && !QueueViewModel.IsBulkAdding;
+            RefreshQueueSummary();
             UpdateQueueToolbarLayout();
         });
     }
 
     private void UpdateBulkAddProgress()
     {
-        if (QueueViewModel.IsClosing || IsConverting) return;
+        if (QueueViewModel.IsClosing) return;
+        UpdateQueueActionAvailability();
+        if (queueOperationBusy) return;
         OnQueueSourceChange();
         if (QueueViewModel.IsBulkAdding)
         {
@@ -346,7 +522,6 @@ public sealed partial class QueuePage : Page
             QueueProgress.Value = 0;
             ShowInfoBar(QueueViewModel.BulkAddSeverity, QueueViewModel.BulkAddText, 5);
         }
-        ConvertDialogOpenButton.IsEnabled = DownloadAllButton.IsEnabled = !QueueViewModel.IsBulkAdding;
     }
 
     private void QueueToolbar_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateQueueToolbarLayout();
@@ -378,6 +553,30 @@ public sealed partial class QueuePage : Page
     private readonly Dictionary<Button, Thickness> queueActionPadding = [];
     private readonly Dictionary<Button, (string Text, double FontSize, double Width)> queueLabelWidths = [];
 
+    internal static (bool IconOnly, bool Stacked) ComputeToolbarLayout(
+        double availableWidth, double infoWidth, double fullActionsWidth, double compactActionsWidth)
+    {
+        const double gap = 8;
+        if (availableWidth >= infoWidth + fullActionsWidth + gap) return (false, false);
+        if (availableWidth >= infoWidth + compactActionsWidth + gap) return (true, false);
+        return (true, true);
+    }
+
+    private double MeasureToolbarInfoWidth()
+    {
+        var label = ProgressTextButton.Visibility == Visibility.Visible ? ProgressText : CountText;
+        var text = label.Text ?? "";
+        if (queueInfoTextWidth.Text != text || queueInfoTextWidth.FontSize != label.FontSize)
+        {
+            var sample = new TextBlock { Text = text, FontSize = label.FontSize, FontFamily = label.FontFamily, FontWeight = label.FontWeight };
+            sample.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+            queueInfoTextWidth = (text, label.FontSize, Math.Ceiling(sample.DesiredSize.Width));
+        }
+        var toggleWidth = CompactQueueButton.ActualWidth > 0 ? CompactQueueButton.ActualWidth : 34;
+        // Toggle + 4px margin + text button padding (4 left + 4 right) + measured text width.
+        return Math.Ceiling(toggleWidth + 4 + 8 + queueInfoTextWidth.Width);
+    }
+
     private void UpdateQueueToolbarLayout()
     {
         if (QueueToolbarInfo == null || QueueToolbarActions == null || QueueToolbar.ActualWidth <= 0) return;
@@ -385,15 +584,26 @@ public sealed partial class QueuePage : Page
         updatingQueueToolbar = true;
         try
         {
-            var countWidth = Math.Max(0, QueueToolbar.ActualWidth - CompactQueueButton.ActualWidth - 8);
+            var countWidth = Math.Max(0, QueueToolbar.ActualWidth - (CompactQueueButton.ActualWidth > 0 ? CompactQueueButton.ActualWidth : 34) - 8);
             CountTextButton.MaxWidth = countWidth;
             ProgressTextButton.MaxWidth = countWidth;
             var actions = QueueToolbarActions.Children.OfType<Button>().Where(child => child.Visibility == Visibility.Visible).ToList();
             var fullWidth = 0d;
+            var compactWidth = 0d;
+            var showFilterBadge = QueueFilterBadge is { Visibility: Visibility.Visible } && actions.Contains(QueueFilterButton);
+            var badgeWidth = showFilterBadge ? 8 + (QueueFilterBadge.ActualWidth > 0 ? QueueFilterBadge.ActualWidth : 16) : 0d;
             foreach (var button in actions)
             {
                 if (!queueActionPadding.ContainsKey(button)) queueActionPadding.Add(button, button.Padding);
-                if (button.Content is not StackPanel panel || panel.Children.OfType<TextBlock>().FirstOrDefault() is not { } label) continue;
+                var padding = queueActionPadding[button];
+                var border = button.BorderThickness.Left + button.BorderThickness.Right;
+                if (button.Content is not StackPanel panel || panel.Children.OfType<TextBlock>().FirstOrDefault() is not { } label)
+                {
+                    var iconWidth = Math.Ceiling(Math.Max(32, button.ActualWidth > 0 ? button.ActualWidth : padding.Left + padding.Right + border + 16));
+                    fullWidth += iconWidth;
+                    compactWidth += iconWidth;
+                    continue;
+                }
                 if (!queueLabelWidths.TryGetValue(button, out var measured) || measured.Text != label.Text || measured.FontSize != label.FontSize)
                 {
                     var measure = new TextBlock { Text = label.Text, FontSize = label.FontSize, FontFamily = label.FontFamily, FontWeight = label.FontWeight };
@@ -401,26 +611,31 @@ public sealed partial class QueuePage : Page
                     measured = (label.Text, label.FontSize, measure.DesiredSize.Width);
                     queueLabelWidths[button] = measured;
                 }
-                var padding = queueActionPadding[button];
-                fullWidth += Math.Max(32, padding.Left + padding.Right + button.BorderThickness.Left + button.BorderThickness.Right + 16 + 8 + measured.Width);
-                Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(button, button.Name);
-                if (string.IsNullOrEmpty(Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(button)))
-                    Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, label.Text);
+                var glyph = panel.Children.OfType<FontIcon>().FirstOrDefault();
+                var glyphWidth = glyph?.ActualWidth is > 0 ? glyph.ActualWidth : 16d;
+                fullWidth += Math.Ceiling(Math.Max(32, padding.Left + padding.Right + border + glyphWidth + 8 + measured.Width + 4));
+                compactWidth += Math.Ceiling(Math.Max(32, 16 + border + glyphWidth + (button == QueueFilterButton && showFilterBadge ? badgeWidth : 0)));
+                AutomationProperties.SetAutomationId(button, button.Name);
+                if (string.IsNullOrEmpty(AutomationProperties.GetName(button)))
+                    AutomationProperties.SetName(button, label.Text);
             }
-            fullWidth += Math.Max(0, actions.Count - 1) * 8;
-            var iconOnly = QueueToolbar.ActualWidth < fullWidth;
+            var spacingWidth = Math.Max(0, actions.Count - 1) * 8;
+            fullWidth += badgeWidth + spacingWidth;
+            compactWidth += spacingWidth;
+            var infoWidth = MeasureToolbarInfoWidth();
+            var (iconOnly, stacked) = ComputeToolbarLayout(QueueToolbar.ActualWidth, infoWidth, fullWidth, compactWidth);
             foreach (var button in actions)
             {
                 if (button.Content is not StackPanel panel) continue;
+                var padding = queueActionPadding[button];
                 foreach (var label in panel.Children.OfType<TextBlock>()) label.Visibility = iconOnly ? Visibility.Collapsed : Visibility.Visible;
                 foreach (var icon in panel.Children.OfType<FontIcon>()) icon.Margin = new Thickness(0);
-                panel.Spacing = iconOnly ? 0 : 8;
-                button.Padding = iconOnly ? new Thickness(8, 4, 8, 4) : queueActionPadding[button];
+                panel.Spacing = iconOnly && !(button == QueueFilterButton && showFilterBadge) ? 0 : 8;
+                button.Padding = iconOnly ? new Thickness(8, padding.Top, 8, padding.Bottom) : padding;
                 button.MinWidth = 32;
             }
-            var actionWidth = iconOnly ? actions.Count * 32 + Math.Max(0, actions.Count - 1) * 8 : fullWidth;
-            var stacked = QueueToolbar.ActualWidth < QueueToolbarInfo.DesiredSize.Width + actionWidth + 8;
             var row = stacked ? 1 : 0;
+            QueueToolbarActions.HorizontalAlignment = stacked ? HorizontalAlignment.Left : HorizontalAlignment.Right;
             if (Grid.GetRow(QueueToolbarActions) == row) return;
             // Keep icon-only actions together below the count if the first row still cannot fit them.
             Grid.SetRow(QueueToolbarActions, row);
@@ -436,19 +651,30 @@ public sealed partial class QueuePage : Page
     {
         if (albumExpansionBusy) { ShowInfoBar(InfoBarSeverity.Warning, "Wait for the album expansion to finish."); return; }
         if (playlistDialogOpen) return;
-        if (IsConverting)
+        if (QueueViewModel.IsBulkAdding || queueOperationBusy)
         {
             ShowInfoBar(InfoBarSeverity.Warning, "Wait for the queue task to finish before creating a playlist.");
+            return;
+        }
+        ApplyPendingQueueFilter();
+        if (IsQueueFiltered && ShownQueueRows.Count == 0)
+        {
+            ShowInfoBar(InfoBarSeverity.Warning, "No shown tracks to upload.", 3);
             return;
         }
         playlistDialogOpen = true;
         try
         {
-            var model = new PlaylistDialogViewModel(App.GetService<SourceRegistry>().All<IPlaylistWriter>(), QueueViewModel.Source.ToArray());
+            UpdateQueueActionAvailability();
+            var model = new PlaylistDialogViewModel(App.GetService<SourceRegistry>().All<IPlaylistWriter>(), ShownQueueRows.ToArray());
             var dialog = new CreatePlaylistDialog(model) { XamlRoot = XamlRoot, RequestedTheme = ActualTheme };
             await dialog.ShowAsync();
         }
-        finally { playlistDialogOpen = false; }
+        finally
+        {
+            playlistDialogOpen = false;
+            UpdateQueueActionAvailability();
+        }
     }
 
     private void InitPreviewPanelButtons()
@@ -472,15 +698,13 @@ public sealed partial class QueuePage : Page
     private async void ExpandAlbumButton_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.Tag is not QueueObject { IsAlbum: true } album || albumExpansionBusy) return;
-        if (IsConverting || album.IsRunning || playlistDialogOpen || ApplicationActivity.Gate.IsInstalling)
+        if (IsQueueBusy || album.IsRunning || ApplicationActivity.Gate.IsInstalling)
         {
             ShowInfoBar(InfoBarSeverity.Warning, "Finish the current queue task or app update before expanding an album.");
             return;
         }
         albumExpansionBusy = true;
-        var actions = new[] { ConvertDialogOpenButton, DownloadAllButton, CreatePlaylistButton, RestoreQueueButton, ClearButton };
-        var enabledActions = actions.ToDictionary(button => button, button => button.IsEnabled);
-        foreach (var button in actions) button.IsEnabled = false;
+        UpdateQueueActionAvailability();
         try
         {
             var confirm = new ContentDialog
@@ -508,10 +732,10 @@ public sealed partial class QueuePage : Page
                 ShowInfoBar(InfoBarSeverity.Informational, "The album was removed while its tracks were loading. No tracks were added.");
                 return;
             }
-            if (selected && plan.Rows.Count > 0)
+            if (selected && plan.Rows.FirstOrDefault(IsShown) is { } firstShown)
             {
-                CustomListView.SelectedItem = plan.Rows[0];
-                CustomListView.ScrollIntoView(plan.Rows[0]);
+                CustomListView.SelectedItem = firstShown;
+                CustomListView.ScrollIntoView(firstShown);
             }
             ShowInfoBar(InfoBarSeverity.Success, $"Expanded album. Added {plan.Rows.Count} tracks; skipped {plan.Skipped} already queued or repeated tracks.", 8);
         }
@@ -524,8 +748,8 @@ public sealed partial class QueuePage : Page
         {
             album.IsRunning = false;
             albumExpansionBusy = false;
-            foreach (var button in actions) button.IsEnabled = enabledActions[button];
-            ClearButton.IsEnabled = QueueViewModel.Source.Count > 0;
+            UpdateQueueActionAvailability();
+            RefreshQueueSummary();
         }
     }
 
@@ -603,7 +827,7 @@ public sealed partial class QueuePage : Page
             return;
         }
 
-        if (IsConverting)
+        if (queueOperationBusy || albumExpansionBusy || playlistDialogOpen)
         {
             ShowInfoBar(InfoBarSeverity.Warning, "Cannot remove track while queue is running", 3);
             return;
@@ -706,6 +930,7 @@ public sealed partial class QueuePage : Page
 
     private async void CustomListView_OnSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        if (suppressSelectionChange) return;
         UpdateQueuePreviewLayout();
         // Get the selected item
         var selectedSong = (SongSearchObject)CustomListView.SelectedItem;
@@ -728,67 +953,67 @@ public sealed partial class QueuePage : Page
 
     private async void ClearButton_OnClick(object sender, RoutedEventArgs e)
     {
-        if (QueueViewModel.Source.Count == 0)
-        {
-            return;
-        }
+        if (modalDialogOpen || IsQueueBusy) return;
+        ApplyPendingQueueFilter();
+        if (ShownQueueRows.Count == 0) return;
 
-        var selectedSources = await ConfirmClearQueueAsync();
-        if (selectedSources == null || selectedSources.Count == 0)
-        {
-            return;
-        }
-
+        queueOperationBusy = true;
+        UpdateQueueActionAvailability();
         try
         {
-            var autoBackupEnabled = await SettingsViewModel.GetSetting<bool?>(SettingsViewModel.AutoBackupEnabled) ?? true;
-            bool onlyLocal = selectedSources.Count == 1 && selectedSources.Contains(SourceIds.Local);
-            int deletionCount = 0;
-            foreach (var song in QueueViewModel.Source)
+            var isFiltered = IsQueueFiltered;
+            var candidateRows = ShownQueueRows.ToArray();
+            var selectedSources = await ConfirmClearQueueAsync(isFiltered ? candidateRows : null);
+            if (selectedSources == null || selectedSources.Count == 0)
             {
-                if (selectedSources.Contains(song.Source))
-                {
-                    deletionCount++;
-                }
+                return;
             }
 
-            if (autoBackupEnabled && !onlyLocal && deletionCount > 0)  // Don't create backup if only clearing up local sources
+            var autoBackupEnabled = await SettingsViewModel.GetSetting<bool?>(SettingsViewModel.AutoBackupEnabled) ?? true;
+            bool onlyLocal = selectedSources.Count == 1 && selectedSources.Contains(SourceIds.Local);
+            var rowsToRemove = QueueFilterView.SelectRowsToClear(candidateRows, selectedSources);
+
+            if (autoBackupEnabled && !onlyLocal && rowsToRemove.Length > 0)  // Don't create backup if only clearing up local sources
             {
                 var keep = await SettingsViewModel.GetSetting<int?>(SettingsViewModel.BackupRetentionCount) ?? 5;
                 await DatabaseService.CreateBackup(keep);
             }
 
-            await QueueViewModel.ClearSources(selectedSources);
+            var deletionCount = await QueueViewModel.RemoveRowsAsync(rowsToRemove);
             ShowInfoBar(InfoBarSeverity.Informational, $"Cleared {deletionCount} items");
         }
         catch (Exception ex)
         {
             ShowInfoBar(InfoBarSeverity.Error, $"Failed to clear queue: {ex.Message}", 5);
         }
+        finally
+        {
+            queueOperationBusy = false;
+            UpdateQueueActionAvailability();
+        }
     }
 
-    private async Task<HashSet<string>?> ConfirmClearQueueAsync()
+    private async Task<HashSet<string>?> ConfirmClearQueueAsync(QueueObject[]? shownRows)
     {
         ClearQueueDialog.XamlRoot = this.XamlRoot;
-        InitializeClearSourcesSelection();
-
-        var result = await ClearQueueDialog.ShowAsync();
-        if (result != ContentDialogResult.Primary)
+        ClearQueueDialog.Title = shownRows == null ? "Clear Sources" : "Clear shown items?";
+        FilteredClearCountText.Visibility = shownRows == null ? Visibility.Collapsed : Visibility.Visible;
+        filteredClearRows = shownRows;
+        try
         {
-            return null;
-        }
+            var shownSources = shownRows?.Select(row => row.Source).ToHashSet();
+            foreach (var option in ClearOptions)
+            {
+                option.IsEnabled = shownSources == null || shownSources.Contains(option.Id);
+                option.IsChecked = option.IsEnabled;
+            }
+            UpdateClearSourcesAllState();
 
-        var selectedSources = GetSelectedClearSources();
-        return selectedSources.Count == 0 ? null : selectedSources;
-    }
-
-    private void InitializeClearSourcesSelection()
-    {
-        ClearSourcesAllCheckBox.IsChecked = true;
-        foreach (var option in ClearOptions)
-        {
-            option.IsChecked = true;
+            if (await ClearQueueDialog.ShowAsync() != ContentDialogResult.Primary) return null;
+            var selectedSources = GetSelectedClearSources();
+            return selectedSources.Count == 0 ? null : selectedSources;
         }
+        finally { filteredClearRows = null; }
     }
 
     private HashSet<string> GetSelectedClearSources()
@@ -798,7 +1023,7 @@ public sealed partial class QueuePage : Page
 
     private void ClearSourcesAllCheckBox_Click(object sender, RoutedEventArgs e)
     {
-        var states = ClearOptions.Select(option => option.IsChecked).ToList();
+        var states = ClearOptions.Where(option => option.IsEnabled).Select(option => option.IsChecked).ToList();
         if (states.Count == 0)
         {
             return;
@@ -820,13 +1045,24 @@ public sealed partial class QueuePage : Page
     {
         foreach (var option in ClearOptions)
         {
-            option.IsChecked = isChecked;
+            option.IsChecked = option.IsEnabled && isChecked;
         }
     }
 
     private void UpdateClearSourcesAllState()
     {
-        var states = ClearOptions.Select(option => option.IsChecked).ToList();
+        var states = ClearOptions.Where(option => option.IsEnabled).Select(option => option.IsChecked).ToList();
+        if (filteredClearRows is { } rows)
+        {
+            var selectedSources = GetSelectedClearSources();
+            var count = rows.Count(row => selectedSources.Contains(row.Source));
+            FilteredClearCountText.Text = $"Remove {count} shown {(count == 1 ? "item" : "items")} from the queue? Hidden items will stay in the queue.";
+            ClearQueueDialog.IsPrimaryButtonEnabled = count > 0;
+        }
+        else
+        {
+            ClearQueueDialog.IsPrimaryButtonEnabled = true;
+        }
         if (states.Count == 0)
         {
             ClearSourcesAllCheckBox.IsChecked = false;
@@ -849,37 +1085,46 @@ public sealed partial class QueuePage : Page
 
     private async void RestoreQueueButton_OnClick(object sender, RoutedEventArgs e)
     {
-        var backups = DatabaseService.GetBackups();
-        var backupOptions = BuildBackupOptions(backups, null);
+        if (modalDialogOpen || IsQueueBusy) return;
+        modalDialogOpen = true;
+        try
+        {
+            var backups = DatabaseService.GetBackups();
+            var backupOptions = BuildBackupOptions(backups, null);
 
-        RestoreQueueDialog.XamlRoot = this.XamlRoot;
-        RestoreQueueDialog.Title = "Restore queue";
-        RestoreQueueDialog.CloseButtonText = "Cancel";
-        RestoreQueueDialog.PrimaryButtonText = "Restore";
-        RestoreQueueDialog.SecondaryButtonText = "Export";
-        RestoreQueueDialog.DefaultButton = ContentDialogButton.Primary;
-        RestoreQueueBackupComboBox.ItemsSource = backupOptions;
-        RestoreQueueBackupComboBox.SelectedIndex = -1;
-        UrlParser.ParseTextBlock(QueueBackupNoticeText,
-            "Restore an automatic backup or import a user-created backup. Configure automatic backups at "
-            + SettingsNavigation.Link(SettingsSection.Backups)
-            + ".\nUse Browse to import a backup, or Export to save the current queue.", section =>
-            {
-                RestoreQueueDialog.Hide();
-                SettingsNavigation.Open(section);
-            });
+            RestoreQueueDialog.XamlRoot = this.XamlRoot;
+            RestoreQueueDialog.Title = "Restore queue";
+            RestoreQueueDialog.CloseButtonText = "Cancel";
+            RestoreQueueDialog.PrimaryButtonText = "Restore";
+            RestoreQueueDialog.SecondaryButtonText = "Export";
+            RestoreQueueDialog.DefaultButton = ContentDialogButton.Primary;
+            RestoreQueueBackupComboBox.ItemsSource = backupOptions;
+            RestoreQueueBackupComboBox.SelectedIndex = -1;
+            UrlParser.ParseTextBlock(QueueBackupNoticeText,
+                "Restore an automatic backup or import a user-created backup. Configure automatic backups at "
+                + SettingsNavigation.Link(SettingsSection.Backups)
+                + ".\nUse Browse to import a backup, or Export to save the current queue.", section =>
+                {
+                    RestoreQueueDialog.Hide();
+                    SettingsNavigation.Open(section);
+                });
 
-        await RestoreQueueDialog.ShowAsync();
+            await RestoreQueueDialog.ShowAsync();
+        }
+        finally { modalDialogOpen = false; }
     }
 
     private async void RestoreQueueDialog_OnPrimaryButtonClick(ContentDialog sender, ContentDialogButtonClickEventArgs args)
     {
+        if (IsQueueBusy) return;
         if (RestoreQueueBackupComboBox.SelectedItem is not BackupOption { File: not null } option)
         {
             ShowInfoBar(InfoBarSeverity.Warning, "Select a backup to restore", 3);
             return;
         }
 
+        queueOperationBusy = true;
+        UpdateQueueActionAvailability();
         try
         {
             await DatabaseService.RestoreZip(option.File.FullName);
@@ -889,6 +1134,11 @@ public sealed partial class QueuePage : Page
         catch (Exception ex)
         {
             ShowInfoBar(InfoBarSeverity.Error, $"Failed to restore backup: {ex.Message}", 5);
+        }
+        finally
+        {
+            queueOperationBusy = false;
+            UpdateQueueActionAvailability();
         }
     }
 
@@ -916,6 +1166,9 @@ public sealed partial class QueuePage : Page
 
     private async void RestoreQueueDialog_OnSecondaryButtonClick(ContentDialog sender, ContentDialogButtonClickEventArgs args)
     {
+        if (IsQueueBusy) return;
+        queueOperationBusy = true;
+        UpdateQueueActionAvailability();
         try
         {
             var suggestedName = $"{DatabaseService.BackupFilePrefix}{DateTime.UtcNow:yyyyMMdd_HHmmss}{BackupFileSuffix}";
@@ -932,6 +1185,11 @@ public sealed partial class QueuePage : Page
         catch (Exception ex)
         {
             ShowInfoBar(InfoBarSeverity.Error, $"Failed to export backup: {ex.Message}", 5);
+        }
+        finally
+        {
+            queueOperationBusy = false;
+            UpdateQueueActionAvailability();
         }
     }
 
@@ -1206,9 +1464,11 @@ public sealed partial class QueuePage : Page
 
     private async void ConvertDialogOpenButton_OnClick(object sender, RoutedEventArgs e)
     {
+        if (modalDialogOpen || IsQueueBusy) return;
+        ApplyPendingQueueFilter();
         // Pre-select existing sources
         var sources = new HashSet<string>();
-        foreach (var song in (ObservableCollection<QueueObject>)CustomListView.ItemsSource)
+        foreach (var song in ShownQueueRows)
         {
             sources.Add(song.Source);
         }
@@ -1221,13 +1481,32 @@ public sealed partial class QueuePage : Page
         }
 
         // Show conversion dialog
-        ConversionDialog.XamlRoot = this.XamlRoot;
-        await ConversionDialog.ShowAsync();
+        modalDialogOpen = true;
+        try
+        {
+            ConversionDialog.XamlRoot = this.XamlRoot;
+            await ConversionDialog.ShowAsync();
+        }
+        finally { modalDialogOpen = false; }
     }
 
-    private static readonly Windows.UI.Color BadgeSuccess = Windows.UI.Color.FromArgb(255, 108, 203, 95);
-    private static readonly Windows.UI.Color BadgeWarning = Windows.UI.Color.FromArgb(255, 252, 225, 0);
-    private static readonly Windows.UI.Color BadgeError = Windows.UI.Color.FromArgb(255, 255, 153, 164);
+    private Task RunOnUiAsync(Action action)
+    {
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!dispatcherQueue.TryEnqueue(() =>
+        {
+            try
+            {
+                if (!QueueViewModel.IsClosing) action();
+            }
+            catch (Exception error) { done.TrySetException(error); return; }
+            done.TrySetResult();
+        }))
+        {
+            done.TrySetResult();
+        }
+        return done.Task;
+    }
 
     /// <summary>
     /// Downloads a queued album, then replaces its row with one row per track in album order: the local file for each
@@ -1247,9 +1526,9 @@ public sealed partial class QueuePage : Page
         {
             Serilog.Log.Warning(ex, "Queued album download failed");
             callback(StatusLevel.Error, row, null, 0);
-            dispatcherQueue.TryEnqueue(() =>
+            await RunOnUiAsync(() =>
             {
-                row.ConvertBadgeColor = new SolidColorBrush(BadgeError);
+                row.ConversionStatus = QueueConversionStatus.Error;
                 ShowInfoBar(InfoBarSeverity.Error, $"{row.Title}: {ex.Message}", 5);
             });
             return;
@@ -1260,7 +1539,7 @@ public sealed partial class QueuePage : Page
         {
             try
             {
-                var entries = new List<(int Order, SongSearchObject Song, Windows.UI.Color Badge)>();
+                var entries = new List<(int Order, SongSearchObject Song, QueueConversionStatus Status)>();
                 foreach (var resolved in QueueAlbumDownload.Resolve(outcomes, LocalExplorerViewModel.ParseFile))
                 {
                     var outcome = outcomes[resolved.Order];
@@ -1271,12 +1550,12 @@ public sealed partial class QueuePage : Page
                     callback(resolved.Level, resolved.Level == StatusLevel.Error ? outcome.Track : resolved.Song, resolved.Level == StatusLevel.Error
                         ? outcome.Error ?? "The downloaded audio file could not be read. The source track was kept for retry."
                         : outcome.Path, resolved.Order);
-                    var badge = resolved.Level == StatusLevel.Warning ? BadgeWarning : resolved.Level == StatusLevel.Error ? BadgeError : BadgeSuccess;
-                    entries.Add((resolved.Order, resolved.Song, badge));
+                    var status = QueueObject.ToConversionStatus(resolved.Level);
+                    entries.Add((resolved.Order, resolved.Song, status));
                 }
                 if (entries.Count == 0)
                 {
-                    row.ConvertBadgeColor = new SolidColorBrush(BadgeError);
+                    row.ConversionStatus = QueueConversionStatus.Error;
                     return;
                 }
 
@@ -1285,15 +1564,17 @@ public sealed partial class QueuePage : Page
                 {
                     // ReplaceWithMany gives each track its own position.
                     var created = await QueueViewModel.CreateQueueObject(entry.Song, row.QueueCounter) ?? new QueueObject(entry.Song);
-                    created.ConvertBadgeColor = new SolidColorBrush(entry.Badge);
+                    created.ConversionStatus = entry.Status;
                     rows.Add(created);
                 }
+                if (queueFilterView != null && queueFilterView.IsShown(row))
+                    queueFilterView.PinRows(rows);
                 await QueueViewModel.ReplaceWithMany(row, rows);
             }
             catch (Exception ex)
             {
                 Serilog.Log.Error(ex, "Could not show the downloaded album's tracks in the queue");
-                row.ConvertBadgeColor = new SolidColorBrush(BadgeWarning);
+                row.ConversionStatus = QueueConversionStatus.Warning;
                 ShowInfoBar(InfoBarSeverity.Error, $"Could not update the downloaded album in the queue: {ex.Message}. Restart FluentDL to reload the saved queue.", 10);
             }
             finally
@@ -1305,7 +1586,23 @@ public sealed partial class QueuePage : Page
     }
 
     private Task ConversionTask(IEnumerable<string> selectedSources, string outputSource) =>
-        UiOperation.RunAsync(() => ConversionTaskCoreAsync(selectedSources, outputSource), error =>
+        UiOperation.RunAsync(async () =>
+        {
+            if (IsQueueBusy) return;
+            ApplyPendingQueueFilter();
+            queueOperationBusy = true;
+            try
+            {
+                UpdateQueueActionAvailability();
+                await ConversionTaskCoreAsync(selectedSources, outputSource);
+            }
+            finally
+            {
+                if (queueFilterView != null) queueFilterView.Pinned = false;
+                queueOperationBusy = false;
+                UpdateQueueActionAvailability();
+            }
+        }, error =>
         {
             if (error is SourceSignInRequiredException signIn) ShowSignInRequired(signIn);
             else ShowInfoBar(InfoBarSeverity.Error, $"Could not start or complete the queue operation: {error.Message}", 10);
@@ -1316,10 +1613,7 @@ public sealed partial class QueuePage : Page
         if (albumExpansionBusy) { ShowInfoBar(InfoBarSeverity.Warning, "Wait for the album expansion to finish."); return; }
         if (ApplicationActivity.Gate.IsInstalling) { ShowInfoBar(InfoBarSeverity.Warning, "Wait for the app update to finish."); return; }
         using var activity = ApplicationActivity.Gate.EnterWork();
-        var songsWithOriginalIndex = QueueViewModel.Source
-            .Select((song, originalIndex) => new { Song = song, OriginalIndex = originalIndex });
-        var songsToConvert = songsWithOriginalIndex
-            .Where(x => selectedSources.Contains(x.Song.Source) && outputSource != x.Song.Source).ToList();
+        var songsToConvert = QueueFilterView.SelectRowsToConvert(QueueViewModel.Source, IsShown, selectedSources, outputSource);
 
         int totalCount = songsToConvert.Count();
         if (totalCount == 0)
@@ -1349,8 +1643,12 @@ public sealed partial class QueuePage : Page
         // Clear preview pane when source is being edited
         PreviewPanel.Clear();
 
-        // Clear queue command running progress
-        QueueViewModel.Reset(); // Reset the queue object result strings and index
+        // Pin the active filter before resetting statuses on the rows that will be processed.
+        if (queueFilterView != null) queueFilterView.Pinned = true;
+        var rowsToProcess = songsToConvert.Select(item => item.Song).ToList();
+
+        // Clear queue command running progress only for rows in this run.
+        QueueViewModel.Reset(rowsToProcess);
         // Reset back to normal
         ProgressTextButton.Visibility = Visibility.Collapsed;
         CountTextButton.Visibility = Visibility.Visible;
@@ -1363,7 +1661,7 @@ public sealed partial class QueuePage : Page
         successSource.Clear();
         warningSource.Clear();
         errorSource.Clear();
-        QueueViewModel.ResetConversionResults(); // Clear all badges and results on queue objects
+        QueueViewModel.ResetConversionResults(rowsToProcess);
         ViewModel.SuccessCount = ViewModel.WarningCount = ViewModel.ErrorCount = 0; // Reset the counts
 
         void conversionUpdateCallback(StatusLevel level, SongSearchObject song, (int Queue, int Track) order)
@@ -1415,8 +1713,9 @@ public sealed partial class QueuePage : Page
             }
 
             // Prepare UI
-            DownloadAllButton.Visibility = ConvertDialogOpenButton.Visibility = ClearButton.Visibility = RestoreQueueButton.Visibility = CreatePlaylistButton.Visibility = Visibility.Collapsed; // Hide buttons
+            DownloadAllButton.Visibility = ConvertDialogOpenButton.Visibility = ClearButton.Visibility = MoreActionsButton.Visibility = Visibility.Collapsed; // Hide buttons
             ConvertStopButton.Visibility = Visibility.Visible; // Show stop button
+            UpdateQueueToolbarLayout();
 
             // Other initialization
             if (outputSource == SourceIds.Local)
@@ -1485,8 +1784,8 @@ public sealed partial class QueuePage : Page
                                     if (localSong != null)
                                     {
                                         localSong.LocalBitmapImage = await LocalExplorerViewModel.GetBitmapImageAsync(fileLocation);
-                                        queueObj = await QueueViewModel.CreateQueueObject(localSong, song.QueueCounter);
-                                        await QueueViewModel.Replace(QueueViewModel.Source.IndexOf(song), queueObj);
+                                        var created = await QueueViewModel.CreateQueueObject(localSong, song.QueueCounter);
+                                        queueObj = await QueueViewModel.Replace(QueueViewModel.Source.IndexOf(song), created) ?? created;
                                         // The download reported the online row. Its cover leaves the shared cache
                                         // with the row, and the summary shows cached artwork only, so list the file.
                                         if (queueObj != null) ReplaceConversionResult(outcome.Track ?? song, queueObj);
@@ -1498,26 +1797,21 @@ public sealed partial class QueuePage : Page
                                 }
                                 else
                                 {
-                                    queueObj = await QueueViewModel.CreateQueueObject(newSongObj, song.QueueCounter);
-                                    await QueueViewModel.Replace(QueueViewModel.Source.IndexOf(song), queueObj);
+                                    var created = await QueueViewModel.CreateQueueObject(newSongObj, song.QueueCounter);
+                                    queueObj = await QueueViewModel.Replace(QueueViewModel.Source.IndexOf(song), created) ?? created;
                                 }
 
                                 if (outputSource != SourceIds.Local)
                                     outcome.Report(matchKind == MatchKind.Exact ? StatusLevel.Success : StatusLevel.Warning, newSongObj);
                                 if (queueObj != null)
                                 {
-                                    queueObj.ConvertBadgeColor = new SolidColorBrush(outcome.Level switch
-                                    {
-                                        StatusLevel.Success => BadgeSuccess,
-                                        StatusLevel.Warning => BadgeWarning,
-                                        _ => BadgeError,
-                                    });
+                                    queueObj.ConversionStatus = QueueObject.ToConversionStatus(outcome.Level);
                                 }
                             }
                             else
                             {
                                 if (outputSource != SourceIds.Local) outcome.Report(StatusLevel.Error, song);
-                                song.ConvertBadgeColor = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 153, 164));
+                                song.ConversionStatus = QueueConversionStatus.Error;
                             }
                         }
                         catch (Exception error) { tcs.TrySetException(error); }
@@ -1535,11 +1829,7 @@ public sealed partial class QueuePage : Page
                 {
                     Serilog.Log.Warning(ex, "Queued track conversion failed");
                     outcome.Report(StatusLevel.Error, song);
-                    dispatcherQueue.TryEnqueue(() =>
-                    {
-                        if (QueueViewModel.IsClosing) return;
-                        song.ConvertBadgeColor = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 255, 0, 0));
-                    });
+                    await RunOnUiAsync(() => song.SetConversionStatus(QueueConversionStatus.Error, Windows.UI.Color.FromArgb(255, 255, 0, 0)));
                 }
                 finally
                 {
@@ -1575,11 +1865,14 @@ public sealed partial class QueuePage : Page
                 QueueProgress.Value = 0;  // Ensures this happens after currently queued progress changes
             });
 
-            DownloadAllButton.Visibility = ConvertDialogOpenButton.Visibility = ClearButton.Visibility = RestoreQueueButton.Visibility = CreatePlaylistButton.Visibility = Visibility.Visible; // Show buttons
+            DownloadAllButton.Visibility = ConvertDialogOpenButton.Visibility = ClearButton.Visibility = MoreActionsButton.Visibility = Visibility.Visible; // Show buttons
             ConvertStopText.Text = "Stop"; // Reset stop button text
             ConvertStopButton.IsEnabled = true;
             ConvertStopButton.Visibility = Visibility.Collapsed; // Hide stop button
             IsConverting = false;
+            if (queueFilterView != null) queueFilterView.Pinned = false;
+            RefreshQueueSummary();
+            UpdateQueueToolbarLayout();
 
             if (outputSource == SourceIds.Local)
             {

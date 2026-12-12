@@ -228,6 +228,12 @@ namespace FluentDL.Services
             }
         }
 
+        internal static async Task RemoveManyAsync(IReadOnlyList<string> hashes)
+        {
+            if (hashes.Count == 0) return;
+            await EnqueueAsync(connection => QueueItemPersistence.RemoveManyAsync(connection, hashes));
+        }
+
         public static List<FileInfo> GetBackups()
         {
             var backupsDir = Path.Combine(_applicationDataFolder, "Backups");

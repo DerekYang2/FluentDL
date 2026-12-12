@@ -215,4 +215,33 @@ public class FuzzyMatchTests
         Assert.AreEqual(expected, FuzzyMatch.LevenshteinDistance(a, b));
         Assert.AreEqual(expected, FuzzyMatch.LevenshteinDistance(b, a));
     }
+
+    [DataTestMethod]
+    [DataRow("Beyonc\u00e9", "beyonce")]
+    [DataRow("\u0412\u0438\u043a\u0442\u043e\u0440 \u0426\u043e\u0439", "viktor tsoy")]
+    [DataRow("\u041c\u0443\u043c\u0438\u0439 \u0422\u0440\u043e\u043b\u043b\u044c", "mumiy troll")]
+    [DataRow("\u041c\u0443\u043c\u0438\u0438\u0306 \u0422\u0440\u043e\u043b\u043b\u044c", "mumiy troll")] // NFD decomposed й
+    [DataRow("\u041a\u0438\u0457\u0432", "kiyiv")]
+    [DataRow("\u0407\u0436\u0430\u043a", "yizhak")]
+    [DataRow("R\u00f8yksopp", "royksopp")]
+    [DataRow("\u0141\u00f3d\u017a", "lodz")]
+    [DataRow("\u015e\u0131mar\u0131k", "simarik")]
+    [DataRow("Stra\u00dfe", "strasse")]
+    [DataRow("\u045d\u045e", "iu")]
+    public void NormalizeSearchText_TransliteratesCyrillicBeforeStrippingAccents(string input, string expected)
+    {
+        Assert.AreEqual(expected, TextNormalization.NormalizeSearchText(input));
+    }
+
+    [TestMethod]
+    public void RemoveDiacriticsAndNormalizeSearchText_TolerateInvalidUnicode()
+    {
+        var withNoncharacter = "Beyonc\u00e9\uFFFE";
+        var withLoneSurrogate = "Caf\u00e9\uD800";
+
+        Assert.AreEqual("Beyonce", TextNormalization.RemoveDiacritics(withNoncharacter));
+        Assert.AreEqual("Cafe", TextNormalization.RemoveDiacritics(withLoneSurrogate));
+        Assert.AreEqual("beyonce", TextNormalization.NormalizeSearchText(withNoncharacter));
+        Assert.AreEqual("cafe", TextNormalization.NormalizeSearchText(withLoneSurrogate));
+    }
 }

@@ -1,4 +1,5 @@
 ﻿using CommunityToolkit.Mvvm.ComponentModel;
+using FluentDL.Core.Matching;
 using FluentDL.Core.Sources;
 using FluentDL.Contracts.Services;
 using FluentDL.Core.Services;
@@ -20,6 +21,14 @@ using Windows.Storage.Streams;
 using DispatcherQueue = Microsoft.UI.Dispatching.DispatcherQueue;
 
 namespace FluentDL.ViewModels;
+
+public enum QueueConversionStatus
+{
+    None,
+    Success,
+    Warning,
+    Error,
+}
 
 public class QueueObject : SongSearchObject, INotifyPropertyChanged
 {
@@ -68,27 +77,70 @@ public class QueueObject : SongSearchObject, INotifyPropertyChanged
         }
     }
 
+    internal static readonly Windows.UI.Color BadgeSuccessColor = Windows.UI.Color.FromArgb(255, 108, 203, 95);
+    internal static readonly Windows.UI.Color BadgeWarningColor = Windows.UI.Color.FromArgb(255, 252, 225, 0);
+    internal static readonly Windows.UI.Color BadgeErrorColor = Windows.UI.Color.FromArgb(255, 255, 153, 164);
+
     // Created on first read, on the UI thread, so a row can also be built off it (tests, background restores).
     [JsonIgnore]
     private SolidColorBrush? _convertBadgeColor;
+    [JsonIgnore]
+    private Windows.UI.Color _convertBadgeColorValue = Windows.UI.Color.FromArgb(0, 0, 0, 0);
+    [JsonIgnore]
+    private QueueConversionStatus _conversionStatus = QueueConversionStatus.None;
 
     [JsonIgnore]
-    public SolidColorBrush ConvertBadgeColor
+    public QueueConversionStatus ConversionStatus
     {
-        get => _convertBadgeColor ??= new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0));
-        set
+        get => _conversionStatus;
+        set => SetConversionStatus(value);
+    }
+
+    public void SetConversionStatus(QueueConversionStatus status, Windows.UI.Color? badgeColor = null)
+    {
+        var color = badgeColor ?? DefaultBadgeColor(status);
+        var statusChanged = _conversionStatus != status;
+        var colorChanged = _convertBadgeColorValue != color;
+        if (!statusChanged && !colorChanged) return;
+        _conversionStatus = status;
+        _convertBadgeColorValue = color;
+        _convertBadgeColor = null;
+        if (statusChanged) OnPropertyChanged(nameof(ConversionStatus));
+        if (colorChanged)
         {
-            if (_convertBadgeColor != value)
-            {
-                _convertBadgeColor = value;
-                OnPropertyChanged();
-                OnPropertyChanged(nameof(ConvertBadgeVisibility));
-            }
+            OnPropertyChanged(nameof(ConvertBadgeColor));
+            OnPropertyChanged(nameof(ConvertBadgeVisibility));
         }
     }
 
+    internal static QueueConversionStatus ToConversionStatus(StatusLevel level) => level switch
+    {
+        StatusLevel.Success => QueueConversionStatus.Success,
+        StatusLevel.Warning => QueueConversionStatus.Warning,
+        StatusLevel.Error => QueueConversionStatus.Error,
+        _ => QueueConversionStatus.None,
+    };
+
+    internal static Windows.UI.Color DefaultBadgeColor(QueueConversionStatus status) => status switch
+    {
+        QueueConversionStatus.Success => BadgeSuccessColor,
+        QueueConversionStatus.Warning => BadgeWarningColor,
+        QueueConversionStatus.Error => BadgeErrorColor,
+        _ => Windows.UI.Color.FromArgb(0, 0, 0, 0),
+    };
+
     [JsonIgnore]
-    public Visibility ConvertBadgeVisibility => _convertBadgeColor is { Color.A: > 0 } ? Visibility.Visible : Visibility.Collapsed;
+    public SolidColorBrush ConvertBadgeColor => _convertBadgeColor ??= new SolidColorBrush(_convertBadgeColorValue);
+
+    [JsonIgnore]
+    public Visibility ConvertBadgeVisibility => _convertBadgeColorValue.A > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    [JsonIgnore]
+    private string? _searchHaystack;
+
+    // Queue rows are immutable for title/artists/album after creation, so normalize once per row for filtering.
+    [JsonIgnore]
+    internal string SearchHaystack => _searchHaystack ??= TextNormalization.NormalizeSearchText($"{Title} {Artists} {AlbumName}");
 
     /// <summary>Set for an album row: its track count. Null for a track. Saved with the queue.</summary>
     public int? AlbumTracksCount { get; set; }
@@ -450,8 +502,8 @@ public partial class QueueViewModel : ObservableRecipient
         queueObj.QueueCounter ??= GetNextOrderCounter();  // Only set order if new addition
         _ = Artwork;
         if (persist) _ = SaveMetadataAsync(queueObj);
-        Source.Add(queueObj);
         trackSet.Add(hash);
+        Source.Add(queueObj);
 
         return queueObj;
     }
@@ -471,14 +523,15 @@ public partial class QueueViewModel : ObservableRecipient
         await DatabaseService.Remove(hash);
     }
 
-    public static async Task Replace(int index, QueueObject? queueObj)
+    public static async Task<QueueObject?> Replace(int index, QueueObject? queueObj)
     {
         using var activity = ApplicationActivity.Gate.EnterWork();
-        if (queueObj == null || IsClosing) return;
+        if (queueObj == null || IsClosing) return null;
         _ = Artwork;
         var result = QueueTrackReplacement.Apply(Source, trackSet, index, queueObj);
-        if (result == null) return;
+        if (result == null) return null;
         await DatabaseService.ReplaceTrackAsync(result.RemovedHash, GetHash(result.Row), result.Row.ToString());
+        return result.Row;
     }
 
     public static async Task Clear()
@@ -490,43 +543,68 @@ public partial class QueueViewModel : ObservableRecipient
         await DatabaseService.Clear();
     }
 
+    public static async Task<int> RemoveRowsAsync(IEnumerable<QueueObject> rows)
+    {
+        using var activity = ApplicationActivity.Gate.EnterWork();
+        var toRemove = new HashSet<QueueObject>(rows, ReferenceEqualityComparer.Instance);
+        if (toRemove.Count == 0) return 0;
+
+        var matched = new List<QueueObject>();
+        var survivingHashes = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var row in Source)
+        {
+            if (toRemove.Contains(row)) matched.Add(row);
+            else survivingHashes.Add(GetHash(row));
+        }
+        if (matched.Count == 0) return 0;
+
+        var hashesToDelete = matched.Select(GetHash)
+            .Where(hash => !survivingHashes.Contains(hash))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+
+        // Always commit the confirmed row deletes before mutating the live queue, even when every live row matches,
+        // so a failed write never drops rows only in memory and skipped storage rows stay untouched.
+        await DatabaseService.RemoveManyAsync(hashesToDelete);
+
+        if (matched.Count == Source.Count)
+        {
+            Source.Clear();
+            trackSet.Clear();
+            return matched.Count;
+        }
+
+        for (var i = Source.Count - 1; i >= 0; i--)
+        {
+            if (!toRemove.Contains(Source[i])) continue;
+            Source.RemoveAt(i);
+        }
+        foreach (var hash in hashesToDelete) trackSet.Remove(hash);
+        return matched.Count;
+    }
+
     public static async Task ClearSources(HashSet<string> sources)
     {
         using var activity = ApplicationActivity.Gate.EnterWork();
         if (sources == null) throw new ArgumentNullException(nameof(sources));
         if (sources.Count == 0) return;
 
-        // Every source selected: clear everything at once.
-        if (sources.Count >= SourceCatalog.All.Count)
-        {
-            await Clear();
-            return;
-        }
-
-        var itemsToRemove = Source
-            .Where(item => sources.Contains(item.Source))
-            .ToList();
-
-        foreach (var item in itemsToRemove)
-        {
-            await Remove(item);
-        }
+        await RemoveRowsAsync(Source.Where(item => sources.Contains(item.Source)));
     }
 
-    public static void Reset()
+    public static void Reset(IEnumerable<QueueObject> rows)
     {
-        foreach (QueueObject queueObject in Source)
+        foreach (var queueObject in rows)
         {
             queueObject.ResultString = null;
         }
     }
 
-    public static void ResetConversionResults()
+    public static void ResetConversionResults(IEnumerable<QueueObject> rows)
     {
-        // Reset the badge color
-        foreach (QueueObject queueObject in Source)
+        foreach (var queueObject in rows)
         {
-            queueObject.ConvertBadgeColor = new SolidColorBrush(Windows.UI.Color.FromArgb(0, 0, 0, 0));
+            queueObject.ConversionStatus = QueueConversionStatus.None;
         }
     }
 

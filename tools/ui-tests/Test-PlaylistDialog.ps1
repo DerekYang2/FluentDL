@@ -54,6 +54,8 @@ function Scenario([string]$Name, [string]$Theme) {
     $queue = $found.matches | Where-Object { $_.type -eq 'ListItem' -and $_.name -eq 'Queue' } | Select-Object -First 1
     if (-not $queue) { throw 'Queue navigation item not found.' }
     Ui @('invoke',$queue.selector) | Out-Null
+    Ui @('wait-for','QueueMoreActionsButton','-t','5000') | Out-Null
+    Ui @('invoke','QueueMoreActionsButton') | Out-Null
     Ui @('wait-for','CreatePlaylistButton','-t','5000') | Out-Null
     Ui @('invoke','CreatePlaylistButton') | Out-Null
     Ui @('wait-for','PlaylistName','-t','5000') | Out-Null

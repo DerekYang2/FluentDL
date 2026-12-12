@@ -110,8 +110,9 @@
                     MinWidth="32"
                     MinHeight="32"
                     Margin="0,0,4,0"
-                    Padding="8,4"
+                    Padding="8,5,8,6"
                     VerticalAlignment="Center"
+                    VerticalContentAlignment="Center"
                     AutomationProperties.AutomationId="CompactQueueButton"
                     AutomationProperties.Name="List layout"
                     Click="CompactQueueButton_Click"
@@ -153,14 +154,106 @@
                 VerticalSpacing="8"
                 SizeChanged="QueueToolbar_SizeChanged">
                 <Button
-                    x:Name="ConvertDialogOpenButton"
+                    x:Name="QueueFilterButton"
+                    MinWidth="32"
+                    MinHeight="32"
                     VerticalAlignment="Center"
+                    VerticalContentAlignment="Center"
+                    AutomationProperties.AutomationId="QueueFilterButton"
+                    AutomationProperties.Name="Filter"
+                    ToolTipService.ToolTip="Filter the queue">
+                    <Button.Flyout>
+                        <Flyout x:Name="QueueFilterFlyout" Placement="Bottom">
+                            <StackPanel Spacing="12">
+                                <TextBox
+                                    x:Name="QueueFilterText"
+                                    Width="340"
+                                    AutomationProperties.AutomationId="QueueFilterText"
+                                    Header="Filter by title, artist or album" />
+                                <Grid ColumnSpacing="24">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel x:Name="QueueFilterSources" Grid.Column="0">
+                                        <TextBlock Text="Sources (none = all)" />
+                                    </StackPanel>
+                                    <StackPanel x:Name="QueueFilterStatuses" Grid.Column="1">
+                                        <TextBlock Text="Status (none = all)" />
+                                        <CheckBox
+                                            x:Name="QueueFilterStatusSuccess"
+                                            AutomationProperties.AutomationId="QueueFilterStatus_Success"
+                                            AutomationProperties.Name="Success"
+                                            Checked="QueueFilterOption_Changed"
+                                            Unchecked="QueueFilterOption_Changed">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <Ellipse Width="10" Height="10" VerticalAlignment="Center" Fill="#FF6CCB5F" />
+                                                <TextBlock VerticalAlignment="Center" Text="Success" />
+                                            </StackPanel>
+                                        </CheckBox>
+                                        <CheckBox
+                                            x:Name="QueueFilterStatusWarning"
+                                            AutomationProperties.AutomationId="QueueFilterStatus_Warning"
+                                            AutomationProperties.Name="Warning"
+                                            Checked="QueueFilterOption_Changed"
+                                            Unchecked="QueueFilterOption_Changed">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <Ellipse Width="10" Height="10" VerticalAlignment="Center" Fill="#FFFCE100" />
+                                                <TextBlock VerticalAlignment="Center" Text="Warning" />
+                                            </StackPanel>
+                                        </CheckBox>
+                                        <CheckBox
+                                            x:Name="QueueFilterStatusError"
+                                            AutomationProperties.AutomationId="QueueFilterStatus_Error"
+                                            AutomationProperties.Name="Error"
+                                            Checked="QueueFilterOption_Changed"
+                                            Unchecked="QueueFilterOption_Changed">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <Ellipse Width="10" Height="10" VerticalAlignment="Center" Fill="#FFFF99A4" />
+                                                <TextBlock VerticalAlignment="Center" Text="Error" />
+                                            </StackPanel>
+                                        </CheckBox>
+                                        <CheckBox
+                                            x:Name="QueueFilterStatusNone"
+                                            AutomationProperties.AutomationId="QueueFilterStatus_None"
+                                            AutomationProperties.Name="Not run"
+                                            Checked="QueueFilterOption_Changed"
+                                            Unchecked="QueueFilterOption_Changed">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <Ellipse Width="10" Height="10" VerticalAlignment="Center" Stroke="{ThemeResource TextFillColorSecondaryBrush}" StrokeThickness="1.5" />
+                                                <TextBlock VerticalAlignment="Center" Text="Not run" />
+                                            </StackPanel>
+                                        </CheckBox>
+                                    </StackPanel>
+                                </Grid>
+                                <Button
+                                    AutomationProperties.AutomationId="QueueFilterClear"
+                                    Click="QueueFilterClear_Click"
+                                    Content="Clear filter" />
+                            </StackPanel>
+                        </Flyout>
+                    </Button.Flyout>
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <FontIcon FontSize="16" Glyph="&#xE71C;" />
+                        <TextBlock Text="Filter" />
+                        <InfoBadge
+                            x:Name="QueueFilterBadge"
+                            VerticalAlignment="Center"
+                            AutomationProperties.AutomationId="QueueFilterBadge"
+                            Visibility="Collapsed" />
+                    </StackPanel>
+                </Button>
+                <Button
+                    x:Name="ConvertDialogOpenButton"
+                    MinWidth="32"
+                    MinHeight="32"
+                    VerticalAlignment="Center"
+                    VerticalContentAlignment="Center"
                     Click="ConvertDialogOpenButton_OnClick"
                     ToolTipService.ToolTip="Convert tracks to other sources">
-                    <StackPanel Orientation="Horizontal">
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                         <FontIcon
                             x:Name="ConvertDialogOpenIcon"
-                            Margin="0,0,8,0"
                             FontSize="16"
                             Glyph="&#xEA3C;"
                             RenderTransformOrigin="0.5,0.5">
@@ -174,70 +267,84 @@
 
                 <Button
                     x:Name="DownloadAllButton"
+                    MinWidth="32"
+                    MinHeight="32"
                     VerticalAlignment="Center"
+                    VerticalContentAlignment="Center"
                     Click="DownloadAllButton_Click"
                     ToolTipService.ToolTip="Download all tracks in queue">
-                    <StackPanel Orientation="Horizontal">
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                         <FontIcon
                             x:Name="DownloadAllButtonIcon"
-                            Margin="0,0,8,0"
                             FontSize="16"
                             Glyph="&#xE896;" />
                         <TextBlock Text="Download" />
                     </StackPanel>
                 </Button>
                 <Button
-                    x:Name="CreatePlaylistButton"
-                    VerticalAlignment="Center"
-                    AutomationProperties.AutomationId="CreatePlaylistButton"
-                    AutomationProperties.Name="Upload playlist"
-                    ToolTipService.ToolTip="Create a playlist or add queued tracks to an existing playlist"
-                    Click="CreatePlaylistButton_Click">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <FontIcon FontSize="16" Glyph="&#xE898;" />
-                        <TextBlock Text="Upload" />
-                    </StackPanel>
-                </Button>
-                <Button
-                    x:Name="RestoreQueueButton"
-                    VerticalAlignment="Center"
-                    ToolTipService.ToolTip="Restore queue from backup"
-                    Click="RestoreQueueButton_OnClick">
-                    <StackPanel Orientation="Horizontal">
-                        <FontIcon
-                            x:Name="RestoreQueueIcon"
-                            Margin="0,0,8,0"
-                            FontSize="16"
-                            Glyph="&#xE777;" />
-                        <TextBlock x:Name="RestoreQueueButtonText" Text="Restore" />
-                    </StackPanel>
-                </Button>
-                <Button
                     x:Name="ClearButton"
+                    MinWidth="32"
+                    MinHeight="32"
                     VerticalAlignment="Center"
+                    VerticalContentAlignment="Center"
                     Click="ClearButton_OnClick"
                     ToolTipService.ToolTip="Clear the queue">
-                    <StackPanel Orientation="Horizontal">
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                         <FontIcon
                             x:Name="ClearIcon"
-                            Margin="0,0,8,0"
                             FontSize="16"
                             Glyph="&#xE894;" />
                         <TextBlock Text="Clear" />
                     </StackPanel>
                 </Button>
                 <Button
-                    x:Name="ConvertStopButton"
+                    x:Name="MoreActionsButton"
+                    MinWidth="32"
+                    MinHeight="32"
+                    Padding="8,5,8,6"
                     VerticalAlignment="Center"
+                    VerticalContentAlignment="Center"
+                    AutomationProperties.AutomationId="QueueMoreActionsButton"
+                    AutomationProperties.Name="More queue actions"
+                    ToolTipService.ToolTip="More actions">
+                    <Button.Flyout>
+                        <MenuFlyout x:Name="QueueMoreActionsFlyout" Placement="BottomEdgeAlignedRight">
+                            <MenuFlyoutItem
+                                x:Name="CreatePlaylistMenuItem"
+                                AutomationProperties.AutomationId="CreatePlaylistButton"
+                                Click="CreatePlaylistButton_Click"
+                                Text="Upload playlist">
+                                <MenuFlyoutItem.Icon>
+                                    <FontIcon Glyph="&#xE898;" />
+                                </MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem
+                                x:Name="RestoreQueueMenuItem"
+                                AutomationProperties.AutomationId="RestoreQueueButton"
+                                Click="RestoreQueueButton_OnClick"
+                                Text="Restore or export queue">
+                                <MenuFlyoutItem.Icon>
+                                    <FontIcon Glyph="&#xE777;" />
+                                </MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                        </MenuFlyout>
+                    </Button.Flyout>
+                    <FontIcon FontSize="16" Glyph="&#xE712;" />
+                </Button>
+                <Button
+                    x:Name="ConvertStopButton"
+                    MinWidth="32"
+                    MinHeight="32"
+                    VerticalAlignment="Center"
+                    VerticalContentAlignment="Center"
                     Background="Transparent"
                     BorderBrush="Transparent"
                     Click="ConvertStopButton_OnClick"
                     ToolTipService.ToolTip="Stop conversion"
                     Visibility="Collapsed">
-                    <StackPanel Orientation="Horizontal">
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                         <FontIcon
                             x:Name="ConvertStopIcon"
-                            Margin="0,0,8,0"
                             FontSize="16"
                             Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
                             Glyph="&#xE71A;" />
@@ -546,15 +653,22 @@
             </ListView.ItemTemplate>
         </ListView>
 
-        <TextBlock
-            x:Name="NoItemsText"
+        <StackPanel
             Grid.Row="3"
             Grid.Column="0"
             Margin="0,-8,0,0"
             HorizontalAlignment="Center"
             VerticalAlignment="Center"
-            Text="Add tracks through Search or Local."
-            Visibility="Visible" />
+            Spacing="8">
+            <TextBlock x:Name="NoItemsText" Text="Add tracks through Search or Local." />
+            <Button
+                x:Name="QueueFilterEmptyClear"
+                HorizontalAlignment="Center"
+                AutomationProperties.AutomationId="QueueFilterEmptyClear"
+                Click="QueueFilterClear_Click"
+                Content="Clear filter"
+                Visibility="Collapsed" />
+        </StackPanel>
 
         <views:PreviewPane
             x:Name="PreviewPanel"
@@ -637,6 +751,11 @@
             PrimaryButtonStyle="{ThemeResource AccentButtonStyle}"
             PrimaryButtonText="Clear">
             <StackPanel Spacing="0">
+                <TextBlock
+                    x:Name="FilteredClearCountText"
+                    Margin="0,0,0,8"
+                    TextWrapping="Wrap"
+                    Visibility="Collapsed" />
                 <CheckBox
                     x:Name="ClearSourcesAllCheckBox"
                     Click="ClearSourcesAllCheckBox_Click"
@@ -648,7 +767,8 @@
                             <CheckBox
                                 Margin="12,0,0,0"
                                 Content="{x:Bind DisplayName}"
-                                IsChecked="{x:Bind IsChecked, Mode=TwoWay}" />
+                                IsChecked="{x:Bind IsChecked, Mode=TwoWay}"
+                                IsEnabled="{x:Bind IsEnabled, Mode=OneWay}" />
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>

@@ -35,6 +35,7 @@ public class LifecycleWorkflowUiTests
                 Assert.IsFalse(expected[0].Album);
                 Assert.IsTrue(expected[1].Album);
                 Navigate(dev, "Queue");
+                Invoke(Find(dev, "QueueMoreActionsButton"));
                 Invoke(Find(dev, "RestoreQueueButton"));
                 Invoke(Find(dev, "SecondaryButton")); // Export
                 ChooseFile(dev, archive);
@@ -45,6 +46,7 @@ public class LifecycleWorkflowUiTests
             Step(dev, "import-exported-queue", () =>
             {
                 QueueConversionUiTests.ClearQueue(dev);
+                Invoke(Find(dev, "QueueMoreActionsButton"));
                 Invoke(Find(dev, "RestoreQueueButton"));
                 Invoke(Find(dev, "ImportBackupButton"));
                 ChooseFile(dev, archive);

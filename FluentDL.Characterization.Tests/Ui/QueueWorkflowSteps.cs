@@ -153,6 +153,7 @@ internal static class QueueWorkflowSteps
 
     public static void RestoreNewestBackup(DevApp dev)
     {
+        Invoke(Find(dev, "QueueMoreActionsButton"));
         Invoke(Find(dev, "RestoreQueueButton"));
         var combo = Find(dev, "RestoreQueueBackupComboBox").AsComboBox();
         combo.Expand();

@@ -65,6 +65,14 @@ internal static class QueueItemPersistence
 
     internal static Task RemoveAsync(SqliteConnection connection, string hash) => DeleteAsync(connection, null, hash);
 
+    internal static async Task RemoveManyAsync(SqliteConnection connection, IReadOnlyList<string> hashes)
+    {
+        if (hashes.Count == 0) return;
+        using var transaction = connection.BeginTransaction();
+        foreach (var hash in hashes) await DeleteAsync(connection, transaction, hash);
+        transaction.Commit();
+    }
+
     internal static async Task ClearAsync(SqliteConnection connection)
     {
         using var command = connection.CreateCommand();
