@@ -1,56 +1,53 @@
 # FluentDL CLI
 
-Headless Windows command-line interface built on `FluentDL.Core` and `FluentDL.Sources`. It reads FluentDL's saved sign-ins and settings read-only, matches tracks across Qobuz, TIDAL, Deezer, and YouTube, downloads audio files, and resolves stream URLs or staged audio files over JSON stdin/stdout.
+Cross-platform headless CLI built on `FluentDL.Core` and `FluentDL.Sources`. It searches and matches tracks across Qobuz, TIDAL, Deezer, Spotify, and YouTube, reads playlists, and downloads audio files.
 
-## Build
+## Setup
 
-Requires the .NET 10 SDK on Windows:
+Download a release archive for Windows, Linux, or macOS, or build from source with the .NET 10 SDK:
 
-```powershell
+```bash
 dotnet build FluentDL.Cli/FluentDL.Cli.csproj -c Release
 ```
 
-The build writes `fluentdl-cli.exe` and `hydrate-plugin.json` to `FluentDL.Cli/bin/Release/net10.0-windows10.0.22621.0/`. When FluentDL's bundled `ffmpeg.exe` is present in `FluentDL/Assets/ffmpeg/`, the build copies it next to the executable automatically.
+Windows release archives bundle `ffmpeg.exe` (source builds copy it when present in `FluentDL/Assets/ffmpeg/`). On Linux and macOS, install `ffmpeg` (and `yt-dlp` for YouTube streams) on `PATH`.
 
-Run the CLI test suite with:
+Configure sign-ins with `config set` (use `--stdin` to keep secrets out of shell history), interactive OAuth (`auth login`), or `FLUENTDL_*` environment variables:
 
-```powershell
-dotnet test FluentDL.Cli.Tests/FluentDL.Cli.Tests.csproj -c Release
+```bash
+fluentdl-cli config set deezer-arl --stdin
+fluentdl-cli config set download-dir ~/Music
+fluentdl-cli auth login tidal
+fluentdl-cli auth status
 ```
 
-## Settings
+Release builds include the TIDAL download client configuration; source builds require `FLUENTDL_TIDAL_DOWNLOAD_CLIENT_ID` or `FLUENTDL_TIDAL_DOWNLOAD_CONFIG_URL` at build time for `auth login tidal`. On Windows, `fluentdl-cli` also reads FluentDL Desktop's saved sign-ins read-only and overlays any CLI settings on top in memory.
 
-`fluentdl-cli` never writes to FluentDL's settings files. It looks for settings in this order:
+## Usage
 
-1. An explicit `--settings <path>` file (`LocalSettings.json` or a FluentDL settings export).
-2. Packaged MSIX `ApplicationData.Current.LocalSettings` when running under FluentDL's package identity.
-3. Unpackaged `%LOCALAPPDATA%\FluentDL\ApplicationData\LocalSettings.json`.
-4. FluentDL's packaged WinRT `settings.dat` hive (release, then Dev).
+Run `fluentdl-cli --help` for all options.
 
-Verify which sources are detected without printing secrets:
+```bash
+# Search and match tracks
+fluentdl-cli search "Rush Over Me" --sources qobuz,tidal,deezer,youtube
+fluentdl-cli match --title "Rush Over Me" --artist "Seven Lions" --isrc TCACS1613932
 
-```powershell
-.\FluentDL.Cli\bin\Release\net10.0-windows10.0.22621.0\fluentdl-cli.exe check-settings
+# Download by track, album, or playlist URL
+fluentdl-cli download "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT" --out ~/Music
+fluentdl-cli download "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M" --out ~/Music
+
+# Download by title or ISRC (with optional --artist, --album)
+fluentdl-cli download --title "Rush Over Me" --artist "Seven Lions" --out ~/Music
+fluentdl-cli download --isrc TCACS1613932 --out ~/Music
+
+# Download a saved JSON batch file
+fluentdl-cli download --input tracks.json --out ~/Music
+
+# List owned playlists or export tracks from a playlist URL
+fluentdl-cli playlists list
+fluentdl-cli playlists tracks --url "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"
 ```
 
-## Commands
+## Scripting and host integration
 
-Run `fluentdl-cli --help` to list all options.
-
-- `check-settings [--settings <path>]`: Prints JSON reporting where settings were loaded from and which sources have credentials configured.
-- `download [options]`: Reads a JSON track list from stdin, downloads matching tracks, and writes JSONL progress events to stdout.
-- `stream [options]`: Reads one JSON stream request from stdin and writes one compact JSON response line to stdout.
-- `update-ytdlp [--ytdlp <path>] [--settings <path>]`: Locates `yt-dlp.exe` from `--ytdlp`, FluentDL's `ytdlp_path` setting, or `PATH`, runs `yt-dlp -U`, and prints a JSON report.
-
-## Standalone usage
-
-You can run `fluentdl-cli` from PowerShell or any script by piping JSON into `download`:
-
-```powershell
-'{"items":[{"id":1,"title":"Rush Over Me","artists":["Seven Lions"],"isrc":"TCACS1613932"}]}' |
-  .\FluentDL.Cli\bin\Release\net10.0-windows10.0.22621.0\fluentdl-cli.exe download --out "D:\Music"
-```
-
-## Plugin manifest
-
-`hydrate-plugin.json` is copied into the build output folder alongside `fluentdl-cli.exe`. Point a compatible host app at that manifest file to register the download action and stream providers.
+`download`, `stream`, `match`, and `playlists tracks` also accept JSON on stdin and emit JSON or JSONL on stdout for scripts, agents, and host apps. On Windows, point a compatible host app at the bundled plugin manifest next to `fluentdl-cli.exe` to register the download action, playlist source, and stream providers.

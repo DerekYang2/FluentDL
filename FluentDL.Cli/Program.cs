@@ -91,6 +91,13 @@ internal static class Program
                     writeSingleJson,
                     Console.Error,
                     cts.Token),
+                CliCommandKind.AuthLogin or CliCommandKind.AuthLogout or CliCommandKind.AuthStatus =>
+                    await CliAuthCommands.RunAsync(
+                        options,
+                        stdout,
+                        Console.Error,
+                        openStdin: () => new StreamReader(Console.OpenStandardInput(), Utf8NoBom, detectEncodingFromByteOrderMarks: true),
+                        ct: cts.Token),
                 _ => 2,
             };
         }
