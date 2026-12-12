@@ -290,6 +290,7 @@ public static partial class DownloadInputResolver
             QobuzId = parsed.SourceId == SourceIds.Qobuz ? parsed.Id : null,
             YoutubeId = parsed.SourceId == SourceIds.YouTube ? parsed.Id : null,
             Source = parsed.SourceId,
+            IsDirectCliUrl = true,
         };
     }
 

@@ -78,6 +78,7 @@ public sealed class SecretStorageTests
     {
         Assert.False(SecretStorage.CanReadOnCurrentPlatform(null));
         Assert.False(SecretStorage.CanReadOnCurrentPlatform("   "));
+        Assert.False(SecretStorage.CanReadOnCurrentPlatform("bad data"));
         Assert.False(SecretStorage.CanReadOnCurrentPlatform(SecretStorage.PlainPrefix));
         Assert.False(SecretStorage.CanReadOnCurrentPlatform(SecretStorage.PlainPrefix + "   "));
         Assert.False(SecretStorage.CanReadOnCurrentPlatform(SecretStorage.PlainPrefix + "not-valid-base64!"));

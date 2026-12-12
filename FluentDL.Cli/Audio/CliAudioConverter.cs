@@ -62,6 +62,11 @@ public sealed class CliAudioConverter : IAudioConverter
         return null;
     }
 
+    [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "access", SetLastError = true)]
+    private static extern int UnixAccess([System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.LPUTF8Str)] string pathname, int mode);
+
+    private const int UnixXOk = 1;
+
     internal static bool IsExecutableFile(string path)
     {
         if (!File.Exists(path))
@@ -72,8 +77,19 @@ public sealed class CliAudioConverter : IAudioConverter
 
         try
         {
-            var mode = File.GetUnixFileMode(path);
-            return (mode & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) != 0;
+            return UnixAccess(path, UnixXOk) == 0;
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+        {
+            try
+            {
+                var mode = File.GetUnixFileMode(path);
+                return (mode & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) != 0;
+            }
+            catch (Exception modeEx) when (modeEx is IOException or UnauthorizedAccessException or NotSupportedException)
+            {
+                return false;
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
         {

@@ -149,6 +149,15 @@ public sealed partial class YtDlpStreamHelper : IYtDlpStreamClient
         if (trimmed.Length == 0 || trimmed.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
             return null;
 
+        try
+        {
+            trimmed = Settings.CliConfigStore.ExpandHome(trimmed);
+        }
+        catch
+        {
+            return null;
+        }
+
         if (!allowRelative && !Path.IsPathFullyQualified(trimmed))
             return null;
 

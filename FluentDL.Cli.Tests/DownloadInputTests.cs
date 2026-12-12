@@ -80,6 +80,9 @@ public sealed class DownloadInputTests : IDisposable
     [Theory]
     [InlineData(new[] { "download", "--artist", "Seven Lions" }, "Provide --title or --isrc")]
     [InlineData(new[] { "download", "--duration-ms", "0", "--title", "Song" }, "Invalid --duration-ms")]
+    [InlineData(new[] { "download", "https://tidal.com/track/123", "--out", "--dry-run" }, "requires a value")]
+    [InlineData(new[] { "download", "--title", "--dry-run" }, "requires a value")]
+    [InlineData(new[] { "config", "set", "subfolders", "true", "--settings", "--help" }, "requires a value")]
     [InlineData(new[] { "download", "--input", "a.json", "https://tidal.com/track/1" }, "only one input mode")]
     [InlineData(new[] { "download", "--input", "a.json", "--title", "Song" }, "only one input mode")]
     [InlineData(new[] { "download", "https://tidal.com/track/1", "--title", "Song" }, "only one input mode")]
@@ -312,6 +315,29 @@ public sealed class DownloadInputTests : IDisposable
         var badText = StrictUtf8NoBom.GetString(badStdout);
         Assert.Contains("\"type\":\"error\"", badText);
         Assert.Contains("Unsupported URL", badText);
+
+        // Direct YouTube URL with explicit non-YouTube --sources fails fast with exit code 2.
+        var (ytMismatchExit, ytMismatchStdout, _) = await RunCliAsync([
+            "download",
+            "https://youtu.be/dQw4w9WgXcQ",
+            "--sources", "qobuz,tidal",
+            "--settings", settingsFile,
+        ]);
+        Assert.Equal(2, ytMismatchExit);
+        Assert.Contains("excludes youtube", StrictUtf8NoBom.GetString(ytMismatchStdout), StringComparison.OrdinalIgnoreCase);
+
+        // Stdin/JSON deserialized youtubeId-only item never sets IsDirectCliUrl.
+        var parsedJsonBatch = DownloadBatchPayload.Parse("""{"items":[{"id":1,"youtubeId":"dQw4w9WgXcQ","isDirectCliUrl":true}]}""");
+        Assert.False(Assert.Single(parsedJsonBatch.Items).IsDirectCliUrl);
+
+        // --out expands '~' home shorthand and Unix UTF-8 byte budget caps long CJK filenames while preserving [ISRC].
+        var expandedOut = await TrackPathBuilder.ResolveOutputDirectoryAsync("~/Music", null, Settings.CliSettingsService.CreateInMemory());
+        Assert.Equal(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Music"), expandedOut);
+
+        var longCjk = new string('音', 90) + " [USAAA1234567]";
+        var truncatedCjk = TrackPathBuilder.TruncateWithPreservedIsrc(longCjk, 200, useUtf8Bytes: true);
+        Assert.True(Encoding.UTF8.GetByteCount(truncatedCjk) <= 200);
+        Assert.EndsWith(" [USAAA1234567]", truncatedCjk);
     }
 
     private static async Task<(int ExitCode, byte[] StdoutBytes, byte[] StderrBytes)> RunCliAsync(string[] args)

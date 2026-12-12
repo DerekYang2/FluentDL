@@ -25,18 +25,21 @@ internal sealed class CliWritableSettingsService : ILocalSettingsService
     private readonly string _path;
     private readonly IReadOnlyDictionary<string, string> _readOnlyOverrides;
     private readonly bool _staged;
+    private readonly Func<string, string?, bool>? _shouldCommitImmediately;
     private readonly Dictionary<string, string?> _stagedWrites = new(StringComparer.Ordinal);
     private readonly object _gate = new();
 
     public CliWritableSettingsService(
         string path,
         IReadOnlyDictionary<string, string>? readOnlyOverrides = null,
-        bool staged = false)
+        bool staged = false,
+        Func<string, string?, bool>? shouldCommitImmediately = null)
     {
         _path = Path.GetFullPath(path);
         CliConfigStore.EnsureNotDesktopSettings(_path);
         _readOnlyOverrides = readOnlyOverrides ?? new Dictionary<string, string>(StringComparer.Ordinal);
         _staged = staged;
+        _shouldCommitImmediately = shouldCommitImmediately;
     }
 
     public Task<T?> ReadSettingAsync<T>(string key)
@@ -63,12 +66,13 @@ internal sealed class CliWritableSettingsService : ILocalSettingsService
 
         lock (_gate)
         {
-            if (_staged)
+            if (_staged && !(_shouldCommitImmediately?.Invoke(key, serialized) ?? false))
             {
                 _stagedWrites[key] = serialized;
                 return Task.CompletedTask;
             }
 
+            _stagedWrites.Remove(key);
             WriteSingleKeyUnsafe(key, serialized);
         }
 
@@ -198,20 +202,23 @@ internal static class CliAuthCommands
             var reader = openStdin?.Invoke();
             if (reader is null)
             {
-                callbackUrl = await Console.In.ReadLineAsync(ct);
+                callbackUrl = await Console.In.ReadLineAsync(ct).AsTask().WaitAsync(ct);
             }
             else
             {
                 using (reader)
-                    callbackUrl = await reader.ReadLineAsync(ct);
+                    callbackUrl = await reader.ReadLineAsync(ct).AsTask().WaitAsync(ct);
             }
 
             if (string.IsNullOrWhiteSpace(callbackUrl))
                 return Fail(stdout, stderr, 2, "No TIDAL redirect URL was provided.", SourceIds.Tidal, path);
 
             await client.FinishLoginAsync(login, callbackUrl.Trim(), ct);
-            settings.CommitKey(SettingKeys.TidalDownloadSession);
             var account = await client.GetAccountNameAsync(ct);
+            if (!await client.HasSessionAsync())
+                return Fail(stdout, stderr, 1, "TIDAL session could not be verified after sign-in.", SourceIds.Tidal, path);
+
+            settings.CommitKey(SettingKeys.TidalDownloadSession);
 
             var result = new JsonObject
             {
@@ -273,11 +280,13 @@ internal static class CliAuthCommands
                     envOverrides[settingKey] = encoded;
             }
 
-            // Stage writes in memory so a failed login (e.g., invalid replacement env credentials) never deletes an
-            // existing valid session on disk. Only commit SpotifyUserSession after authorization succeeds.
-            var settings = new CliWritableSettingsService(path, envOverrides, staged: true);
-            var clientId = await settings.ReadSettingAsync<string>(SettingKeys.SpotifyClientId);
-            var clientSecret = await settings.ReadSettingAsync<string>(SettingKeys.SpotifyClientSecret);
+            // Stage destructive clears and replacement-credential sessions so a failed login never deletes an existing
+            // valid session on disk. If the existing saved session already matches the active (clientId, secret) pair,
+            // allow non-empty refresh-token rotations to persist immediately so a transient profile failure cannot lose
+            // a rotated refresh token.
+            var probeSettings = new CliWritableSettingsService(path, envOverrides, staged: true);
+            var clientId = await probeSettings.ReadSettingAsync<string>(SettingKeys.SpotifyClientId);
+            var clientSecret = await probeSettings.ReadSettingAsync<string>(SettingKeys.SpotifyClientSecret);
             if (string.IsNullOrWhiteSpace(clientId) || string.IsNullOrWhiteSpace(clientSecret))
             {
                 return Fail(
@@ -289,11 +298,22 @@ internal static class CliAuthCommands
                     path);
             }
 
+            var existingMatchesCredentials = await HasMatchingSpotifySessionOnDiskAsync(probeSettings, clientId, clientSecret);
+            var settings = new CliWritableSettingsService(
+                path,
+                envOverrides,
+                staged: true,
+                shouldCommitImmediately: (key, serialized) =>
+                    existingMatchesCredentials
+                    && string.Equals(key, SettingKeys.SpotifyUserSession, StringComparison.Ordinal)
+                    && serialized is not null);
+
             var converter = new CliAudioConverter();
             SourceServices.Configure(settings, converter);
 
             await using var serviceProvider = FluentDLBackendFactory.BuildServiceProvider(settings, converter);
             var spotify = serviceProvider.GetRequiredService<SpotifySource>();
+            spotify.SkipWebPlayerFallback = true;
             configureSpotifySource?.Invoke(spotify);
             var callbackUri = SpotifySource.GetCallbackUri();
             spotify.OpenBrowser = uri =>
@@ -455,6 +475,23 @@ internal static class CliAuthCommands
             result["hint"] = report.Hint;
 
         return Write(stdout, 0, result);
+    }
+
+    private static async Task<bool> HasMatchingSpotifySessionOnDiskAsync(
+        CliWritableSettingsService probeSettings,
+        string clientId,
+        string clientSecret)
+    {
+        try
+        {
+            var store = new FluentDL.Services.Playlists.SpotifyUserSessionStore(probeSettings);
+            var session = await store.ReadAsync(clientId, clientSecret, () => true);
+            return session is not null;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     internal static void TryOpenBrowser(Uri uri)

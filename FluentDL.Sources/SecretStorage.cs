@@ -29,7 +29,11 @@ internal static class SecretStorage
             return !payload.IsWhiteSpace() && System.Buffers.Text.Base64.IsValid(payload);
         }
 
-        return OperatingSystem.IsWindows();
+        if (!OperatingSystem.IsWindows())
+            return false;
+
+        var trimmed = saved.AsSpan().Trim();
+        return !trimmed.IsEmpty && System.Buffers.Text.Base64.IsValid(trimmed);
     }
 
     public static string Protect(ReadOnlySpan<byte> plaintext, byte[]? entropy = null)

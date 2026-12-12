@@ -596,7 +596,8 @@ public sealed class DownloadPipeline
     }
 
     private static bool IsDirectYoutubeOnlyItem(DownloadTrackItem item, SongSearchObject? seed = null) =>
-        TrySanitizeNativeId(item.YoutubeId, out _)
+        item.IsDirectCliUrl
+        && TrySanitizeNativeId(item.YoutubeId, out _)
         && string.IsNullOrWhiteSpace(seed?.Title ?? item.Title)
         && string.IsNullOrWhiteSpace(seed?.Isrc ?? item.Isrc)
         && string.IsNullOrWhiteSpace(item.SpotifyId)

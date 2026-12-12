@@ -199,6 +199,17 @@ internal static class Program
                 }
                 parsedUrls.Add(parsed);
             }
+
+            if (options.ExplicitSources
+                && !options.Sources.Contains(SourceIds.YouTube, StringComparer.OrdinalIgnoreCase)
+                && parsedUrls.Any(u => u.Kind == DownloadUrlKind.Track
+                    && string.Equals(u.SourceId, SourceIds.YouTube, StringComparison.OrdinalIgnoreCase)))
+            {
+                const string message = "YouTube track URL cannot be downloaded when --sources excludes youtube. Include 'youtube' in --sources or omit --sources.";
+                protocol.RunError(message);
+                stderr.WriteLine($"[fluentdl-cli] {message}");
+                return 2;
+            }
         }
         else if (!string.IsNullOrWhiteSpace(options.InputFile))
         {

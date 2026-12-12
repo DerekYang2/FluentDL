@@ -41,6 +41,47 @@ namespace FluentDL.Services
             CancellationToken cancellationToken = default) =>
             (await DownloadAudioYTDLPInternal(fileStem, youtubeUrl, executablePath, ffmpegDirectory, AacAudioFormat, cancellationToken)).FilePath;
 
+        private static string ResolveExecutablePath(string? executablePath)
+        {
+            var exeName = OperatingSystem.IsWindows() ? "yt-dlp.exe" : "yt-dlp";
+            if (!string.IsNullOrWhiteSpace(executablePath))
+            {
+                var trimmed = executablePath.Trim().Trim('"');
+                if (File.Exists(trimmed))
+                    return trimmed;
+                if (Directory.Exists(trimmed))
+                {
+                    var nested = Path.Combine(trimmed, exeName);
+                    if (File.Exists(nested))
+                        return nested;
+                }
+            }
+
+            var bundled = Path.Combine(AppContext.BaseDirectory, "Assets", "yt-dlp", exeName);
+            if (File.Exists(bundled))
+                return bundled;
+
+            var besideExe = Path.Combine(AppContext.BaseDirectory, exeName);
+            if (File.Exists(besideExe))
+                return besideExe;
+
+            var pathEnv = Environment.GetEnvironmentVariable("PATH");
+            if (!string.IsNullOrWhiteSpace(pathEnv))
+            {
+                foreach (var entry in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    var dir = entry.Trim('"').Trim();
+                    if (string.IsNullOrEmpty(dir) || !Path.IsPathFullyQualified(dir))
+                        continue;
+                    var candidate = Path.Combine(dir, exeName);
+                    if (File.Exists(candidate))
+                        return candidate;
+                }
+            }
+
+            return bundled;
+        }
+
         private static async Task<(string FilePath, bool IsOpus)> DownloadAudioYTDLPInternal(
             string fileStem,
             string youtubeUrl,
@@ -49,9 +90,7 @@ namespace FluentDL.Services
             string format,
             CancellationToken cancellationToken = default)
         {
-            var fullPath = !string.IsNullOrWhiteSpace(executablePath) && File.Exists(executablePath)
-                ? executablePath
-                : System.IO.Path.Combine(AppContext.BaseDirectory, "Assets\\yt-dlp\\yt-dlp.exe");
+            var fullPath = ResolveExecutablePath(executablePath);
 
             try
             {
@@ -92,7 +131,10 @@ namespace FluentDL.Services
             startInfo.ArgumentList.Add("--no-playlist");
             startInfo.ArgumentList.Add("--encoding");
             startInfo.ArgumentList.Add("utf-8");
-            if (Directory.Exists(ffmpegDirectory) && File.Exists(Path.Combine(ffmpegDirectory, "ffmpeg.exe")))
+            var ffmpegExe = OperatingSystem.IsWindows() ? "ffmpeg.exe" : "ffmpeg";
+            if (!string.IsNullOrWhiteSpace(ffmpegDirectory)
+                && Directory.Exists(ffmpegDirectory)
+                && File.Exists(Path.Combine(ffmpegDirectory, ffmpegExe)))
             {
                 startInfo.ArgumentList.Add("--ffmpeg-location");
                 startInfo.ArgumentList.Add(ffmpegDirectory);

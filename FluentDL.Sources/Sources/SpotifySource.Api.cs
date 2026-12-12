@@ -91,6 +91,9 @@ namespace FluentDL.Services.Sources
                     Debug.WriteLine("Failed to initialize spotify API: " +  ex.Message);
                 }
 
+                if (SkipWebPlayerFallback)
+                    return;
+
                 // Create web services if normal api not configured
                 spotifyWebService ??= injectedWebService;
                 spotifyISRCService ??= injectedIsrcService;
@@ -133,6 +136,7 @@ namespace FluentDL.Services.Sources
         internal Func<SpotifyUserAuthorization, CancellationToken, Task<string>>? VerifyUserAccountAsync { get; set; }
         internal Func<Task<bool>>? CheckCatalogCredentialsAsync { get; set; }
         internal Action<Uri>? OpenBrowser { get; set; }
+        internal bool SkipWebPlayerFallback { get; set; }
         internal bool HasDeveloperAppCredentials => IsInitialized && spotifyWebService == null;
         internal string? LastAuthorizationFailure { get; private set; }
 
@@ -236,6 +240,14 @@ namespace FluentDL.Services.Sources
                 {
                     try
                     {
+                        // EmbedIOAuthServer.Start() runs its HttpListener on an unobserved background task, so probe
+                        // the loopback port synchronously first to fail fast if port 5543 is already bound.
+                        using (var probe = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, _port))
+                        {
+                            probe.Server.ExclusiveAddressUse = true;
+                            probe.Start();
+                            probe.Stop();
+                        }
                         await server.Start();
                     }
                     catch (Exception startError)
