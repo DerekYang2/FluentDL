@@ -21,6 +21,52 @@ internal static class Program
 
     public static async Task<int> Main(string[] args)
     {
+        // Switch an interactive Windows console to UTF-8 (CP 65001) while running so raw UTF-8 writes to
+        // OpenStandardOutput/Error display middle dots and non-ASCII track titles cleanly instead of CP437 mojibake.
+        Encoding? previousOutputEncoding = null;
+        Encoding? previousInputEncoding = null;
+        if (OperatingSystem.IsWindows())
+        {
+            try
+            {
+                if (!Console.IsOutputRedirected || !Console.IsErrorRedirected)
+                {
+                    previousOutputEncoding = Console.OutputEncoding;
+                    Console.OutputEncoding = Utf8NoBom;
+                }
+            }
+            catch { }
+
+            try
+            {
+                if (!Console.IsInputRedirected)
+                {
+                    previousInputEncoding = Console.InputEncoding;
+                    Console.InputEncoding = Utf8NoBom;
+                }
+            }
+            catch { }
+        }
+
+        try
+        {
+            return await RunMainAsync(args);
+        }
+        finally
+        {
+            if (previousOutputEncoding is not null)
+            {
+                try { Console.OutputEncoding = previousOutputEncoding; } catch { }
+            }
+            if (previousInputEncoding is not null)
+            {
+                try { Console.InputEncoding = previousInputEncoding; } catch { }
+            }
+        }
+    }
+
+    private static async Task<int> RunMainAsync(string[] args)
+    {
         // Capture raw stdout/stderr with UTF-8 (no BOM) and synchronize stderr/Console.Out/Console.Error so
         // third-party libraries can never pollute stdout's strict JSONL stream or interleave stderr writes.
         using var rawStdout = new StreamWriter(Console.OpenStandardOutput(), Utf8NoBom) { AutoFlush = true };
