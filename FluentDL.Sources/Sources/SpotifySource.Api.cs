@@ -132,6 +132,9 @@ namespace FluentDL.Services.Sources
 
         internal Func<SpotifyUserAuthorization, CancellationToken, Task<string>>? VerifyUserAccountAsync { get; set; }
         internal Func<Task<bool>>? CheckCatalogCredentialsAsync { get; set; }
+        internal Action<Uri>? OpenBrowser { get; set; }
+        internal bool HasDeveloperAppCredentials => IsInitialized && spotifyWebService == null;
+        internal string? LastAuthorizationFailure { get; private set; }
 
         private async Task<string> VerifyAccountAsync(SpotifyUserAuthorization auth, CancellationToken token) =>
             VerifyUserAccountAsync != null ? await VerifyUserAccountAsync(auth, token)
@@ -203,11 +206,16 @@ namespace FluentDL.Services.Sources
             await userLoginGate.WaitAsync(token);
             try
             {
+                LastAuthorizationFailure = null;
                 if (spotifyUser != null && IsSignedInForPlaylists) return true;
                 var clientId = _clientId;
                 var secret = _clientSecret;
                 var generation = authorizationGeneration;
-                if (string.IsNullOrWhiteSpace(clientId) || string.IsNullOrWhiteSpace(secret)) return false;
+                if (string.IsNullOrWhiteSpace(clientId) || string.IsNullOrWhiteSpace(secret))
+                {
+                    LastAuthorizationFailure = "Spotify client ID and secret are not configured.";
+                    return false;
+                }
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
                 deadline.CancelAfter(TimeSpan.FromMinutes(2));
                 using var server = new EmbedIOAuthServer(new Uri(_redirect), _port);
@@ -226,25 +234,46 @@ namespace FluentDL.Services.Sources
                 };
                 try
                 {
-                    await server.Start();
+                    try
+                    {
+                        await server.Start();
+                    }
+                    catch (Exception startError)
+                    {
+                        LastAuthorizationFailure = $"Could not start the Spotify callback listener on {_redirect} (port {_port} may already be in use): {startError.Message}";
+                        Serilog.Log.Warning("Spotify callback listener failed to start: {ExceptionType}", startError.GetType().Name);
+                        return false;
+                    }
                     var request = new LoginRequest(new Uri(_redirect), clientId, LoginRequest.ResponseType.Code)
                     {
                         State = state,
                         Scope = SpotifyUserAuthorization.PlaylistScopes.Append(Scopes.PlaylistReadCollaborative).ToList(),
                     };
-                    BrowserUtil.Open(request.ToUri());
+                    (OpenBrowser ?? BrowserUtil.Open)(request.ToUri());
                     var code = await completion.Task.WaitAsync(deadline.Token);
-                    if (code == null) return false;
+                    if (code == null)
+                    {
+                        LastAuthorizationFailure = "Spotify authorization was denied or returned no code.";
+                        return false;
+                    }
                     var oauth = new OAuthClient();
                     var response = await oauth.RequestToken(new AuthorizationCodeTokenRequest(clientId, secret, code, new Uri(_redirect)), deadline.Token);
                     var auth = new SpotifyUserAuthorization(response,
                         ct => RefreshUserTokenAsync(clientId, secret, response.RefreshToken, ct));
-                    if (!auth.CanWritePlaylists) return false;
+                    if (!auth.CanWritePlaylists)
+                    {
+                        LastAuthorizationFailure = "Spotify did not grant the required playlist permissions.";
+                        return false;
+                    }
                     var userClient = new SpotifyClient(config.WithAuthenticator(auth));
                     var profile = await userClient.UserProfile.Current(deadline.Token);
                     deadline.Token.ThrowIfCancellationRequested();
                     if (!ReferenceEquals(generation, authorizationGeneration) || string.IsNullOrEmpty(profile.Id)) return false;
-                    if (string.IsNullOrWhiteSpace(response.RefreshToken)) return false;
+                    if (string.IsNullOrWhiteSpace(response.RefreshToken))
+                    {
+                        LastAuthorizationFailure = "Spotify did not return a refresh token.";
+                        return false;
+                    }
                     await SaveUserSessionAsync(response, clientId, secret, profile.Id, generation);
                     if (deadline.IsCancellationRequested && ReferenceEquals(generation, authorizationGeneration))
                         await ClearUserAuthorizationAsync();
@@ -262,10 +291,15 @@ namespace FluentDL.Services.Sources
                     await server.Stop();
                 }
             }
-            catch (OperationCanceledException) when (!token.IsCancellationRequested) { return false; }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested)
+            {
+                LastAuthorizationFailure = $"Timed out waiting for the Spotify callback on {_redirect}.";
+                return false;
+            }
             catch (OperationCanceledException) { throw; }
             catch (Exception error)
             {
+                LastAuthorizationFailure = $"Spotify user authorization failed: {error.Message}";
                 Serilog.Log.Warning("Spotify user authorization failed: {ExceptionType}", error.GetType().Name);
                 return false;
             }

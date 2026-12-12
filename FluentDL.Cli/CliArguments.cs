@@ -17,6 +17,9 @@ public enum CliCommandKind
     ConfigSet,
     ConfigUnset,
     ConfigShow,
+    AuthLogin,
+    AuthLogout,
+    AuthStatus,
 }
 
 public enum CliQuality
@@ -56,7 +59,9 @@ public sealed record CliOptions(
     bool ConfigFromStdin = false,
     IReadOnlyList<string>? DownloadUrls = null,
     string? InputFile = null,
-    bool ExplicitSources = false);
+    bool ExplicitSources = false,
+    string? AuthProvider = null,
+    bool NoBrowser = false);
 
 public sealed record CliParseResult(CliOptions? Options, string? Error)
 {
@@ -136,6 +141,9 @@ public static class CliArguments
           fluentdl-cli config set <key> [<value>] [--stdin] [--settings <path>]
           fluentdl-cli config unset <key> [--settings <path>]
           fluentdl-cli config show [--settings <path>]
+          fluentdl-cli auth login <tidal|spotify> [--no-browser] [--settings <path>]
+          fluentdl-cli auth logout <tidal|spotify> [--settings <path>]
+          fluentdl-cli auth status [--settings <path>]
           fluentdl-cli --help
 
         Commands:
@@ -158,6 +166,10 @@ public static class CliArguments
                               or with --stdin (keeps secrets out of shell history). Never prints values.
           config unset        Remove a setting from the CLI settings file.
           config show         Print the CLI settings. Secret keys are shown only as true/false.
+          auth login          Sign in interactively to TIDAL (PKCE + pasted redirect URL) or Spotify
+                              (local loopback OAuth) and save the session to the CLI settings file.
+          auth logout         Remove a saved TIDAL or Spotify session from the CLI settings file.
+          auth status         Show which sources have active credentials configured (booleans only).
 
         Options for download:
           <url>... | --url    One or more Spotify, TIDAL, Qobuz, Deezer, or YouTube track, album, or playlist URLs.
@@ -245,6 +257,10 @@ public static class CliArguments
                 spotify-client-id, spotify-client-secret, tidal-client-id, tidal-client-secret,
                 download-dir, ffmpeg-path, ytdlp-path, file-wildcard, subfolders, replaygain
 
+        Options for auth:
+          --no-browser        (login) Print the authorize URL without launching a browser automatically.
+          --settings <path>   Use this settings file instead of the default CLI settings file.
+
         Settings:
           Without --settings, fluentdl-cli reads the file named by FLUENTDL_SETTINGS_PATH, or else the
           CLI settings file and, on Windows, FluentDL's own settings (whichever has the most sign-ins):
@@ -261,7 +277,7 @@ public static class CliArguments
     public static CliParseResult Parse(string[] args)
     {
         if (args.Length == 0)
-            return new CliParseResult(null, "Missing command. Use 'download', 'stream', 'search', 'match', 'playlists', 'check-settings', 'update-ytdlp', 'config', or '--help'.");
+            return new CliParseResult(null, "Missing command. Use 'download', 'stream', 'search', 'match', 'playlists', 'check-settings', 'update-ytdlp', 'config', 'auth', or '--help'.");
 
         var first = args[0].Trim();
         if (IsHelpToken(first))
@@ -291,7 +307,123 @@ public static class CliArguments
         if (string.Equals(first, "config", StringComparison.OrdinalIgnoreCase))
             return ParseConfig(args[1..]);
 
-        return new CliParseResult(null, $"Unknown command '{first}'. Use 'download', 'stream', 'search', 'match', 'playlists', 'check-settings', 'update-ytdlp', 'config', or '--help'.");
+        if (string.Equals(first, "auth", StringComparison.OrdinalIgnoreCase))
+            return ParseAuth(args[1..]);
+
+        return new CliParseResult(null, $"Unknown command '{first}'. Use 'download', 'stream', 'search', 'match', 'playlists', 'check-settings', 'update-ytdlp', 'config', 'auth', or '--help'.");
+    }
+
+    private static CliParseResult ParseAuth(string[] args)
+    {
+        if (args.Length == 0)
+            return new CliParseResult(null, "Missing subcommand for 'auth'. Use 'auth login', 'auth logout', 'auth status', or 'auth --help'.");
+
+        var sub = args[0].Trim();
+        if (IsHelpToken(sub))
+            return Success(CliCommandKind.Help);
+
+        CliCommandKind kind;
+        int expectedPositionals;
+        if (string.Equals(sub, "login", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = CliCommandKind.AuthLogin;
+            expectedPositionals = 1;
+        }
+        else if (string.Equals(sub, "logout", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = CliCommandKind.AuthLogout;
+            expectedPositionals = 1;
+        }
+        else if (string.Equals(sub, "status", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = CliCommandKind.AuthStatus;
+            expectedPositionals = 0;
+        }
+        else
+        {
+            return new CliParseResult(null, $"Unknown auth subcommand '{sub}'. Use 'auth login', 'auth logout', or 'auth status'.");
+        }
+
+        var rest = args[1..];
+        string? settingsPath = null;
+        var noBrowser = false;
+        var positionals = new List<string>();
+
+        static bool IsKnownAuthFlag(string candidate) =>
+            string.Equals(candidate, "-h", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(candidate, "--help", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(candidate, "--settings", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(candidate, "--no-browser", StringComparison.OrdinalIgnoreCase);
+
+        for (var i = 0; i < rest.Length; i++)
+        {
+            var token = rest[i];
+            var isHelpFlag = string.Equals(token, "-h", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(token, "--help", StringComparison.OrdinalIgnoreCase);
+            if (isHelpFlag || (positionals.Count == 0 && IsHelpToken(token)))
+                return Success(CliCommandKind.Help);
+
+            if (string.Equals(token, "--settings", StringComparison.OrdinalIgnoreCase)
+                && i + 1 < rest.Length
+                && IsKnownAuthFlag(rest[i + 1]))
+            {
+                if (string.Equals(rest[i + 1], "-h", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(rest[i + 1], "--help", StringComparison.OrdinalIgnoreCase))
+                    return Success(CliCommandKind.Help);
+                return new CliParseResult(null, "Option '--settings' requires a value.");
+            }
+
+            if (TryReadValueOption(rest, ref i, "--settings", out var rawSettings, out var error))
+            {
+                if (error is not null) return new CliParseResult(null, error);
+                settingsPath = rawSettings;
+                continue;
+            }
+
+            if (kind == CliCommandKind.AuthLogin && string.Equals(token, "--no-browser", StringComparison.OrdinalIgnoreCase))
+            {
+                noBrowser = true;
+                continue;
+            }
+
+            if (token.StartsWith('-'))
+            {
+                var eq = token.IndexOf('=');
+                var flagName = eq > 0 ? token[..eq] : token;
+                return new CliParseResult(null, $"Unknown option '{flagName}' for auth {sub.ToLowerInvariant()}.");
+            }
+
+            positionals.Add(token);
+        }
+
+        string? provider = null;
+        if (kind is CliCommandKind.AuthLogin or CliCommandKind.AuthLogout)
+        {
+            if (positionals.Count == 0)
+                return new CliParseResult(null, $"Missing provider for 'auth {sub.ToLowerInvariant()}'. Supported: tidal, spotify.");
+
+            var rawProvider = positionals[0].Trim().ToLowerInvariant();
+            if (rawProvider is not (SourceIds.Tidal or SourceIds.Spotify))
+                return new CliParseResult(null, $"Unsupported auth provider for 'auth {sub.ToLowerInvariant()}'. Supported: tidal, spotify.");
+            provider = rawProvider;
+        }
+
+        if (positionals.Count > expectedPositionals)
+            return new CliParseResult(null, $"Unexpected argument for auth {sub.ToLowerInvariant()}.");
+
+        return new CliParseResult(
+            new CliOptions(
+                Command: kind,
+                Sources: DefaultSources,
+                Quality: CliQuality.Lossless,
+                OutputDirectory: null,
+                SettingsPath: settingsPath,
+                RemoveDone: false,
+                StrictIsrc: false,
+                DryRun: false,
+                AuthProvider: provider,
+                NoBrowser: noBrowser),
+            null);
     }
 
     private static CliParseResult ParseConfig(string[] args)
