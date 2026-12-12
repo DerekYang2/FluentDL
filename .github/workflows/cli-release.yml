@@ -336,7 +336,7 @@ jobs:
             echo ""
             echo "The macOS builds aren't notarized. If macOS blocks fluentdl-cli after a browser download, run \`xattr -dr com.apple.quarantine\` on the extracted folder."
             echo ""
-            echo "Set up sign-ins with \`fluentdl-cli auth login tidal|spotify\`, \`fluentdl-cli config set <key> --stdin\`, or FLUENTDL_* environment variables. See the [CLI wiki](https://github.com/$GH_REPO/wiki/CLI) or run \`fluentdl-cli --help\` for details."
+            echo "Set up sign-ins with \`fluentdl-cli auth login tidal|spotify\`, \`fluentdl-cli config set <key> --stdin\`, or FLUENTDL_* environment variables. See the [CLI wiki](https://github.com/$GH_REPO/wiki/CLI), [CLI README](https://github.com/$GH_REPO/blob/master/FluentDL.Cli/README.md), [SKILL.md](https://github.com/$GH_REPO/blob/master/FluentDL.Cli/SKILL.md) (for AI agents), or run \`fluentdl-cli --help\`."
             echo ""
             echo "SHA-256 checksums:"
             echo '```'
