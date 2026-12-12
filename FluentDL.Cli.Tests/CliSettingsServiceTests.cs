@@ -206,7 +206,7 @@ public sealed class CliSettingsServiceTests : IDisposable
     {
         var values = new Dictionary<string, string>
         {
-            [SettingKeys.TidalRefreshToken] = "\"encrypted-refresh-token\"",
+            [SettingKeys.TidalRefreshToken] = JsonSerializer.Serialize(FluentDL.Services.SecretStorage.ProtectString("encrypted-refresh-token")),
         };
 
         Assert.True(CliSettingsService.HasAnySourceCredentials(values));
@@ -280,12 +280,12 @@ public sealed class CliSettingsServiceTests : IDisposable
 
         try
         {
-            File.WriteAllBytes(Path.Combine(relativeFull, "ffmpeg.exe"), [0]);
-            File.WriteAllBytes(Path.Combine(absoluteDir, "ffmpeg.exe"), [0]);
+            TestPlatform.WriteStubExecutable(Path.Combine(relativeFull, TestPlatform.FfmpegName));
+            TestPlatform.WriteStubExecutable(Path.Combine(absoluteDir, TestPlatform.FfmpegName));
 
             // Only relative PATH entry -> must NOT pick up the relative directory (unless bundled ffmpeg exists in test bin).
-            var bundledExists = File.Exists(Path.Combine(AppContext.BaseDirectory, "Assets", "ffmpeg", "bin", "ffmpeg.exe"))
-                || File.Exists(Path.Combine(AppContext.BaseDirectory, "ffmpeg.exe"));
+            var bundledExists = File.Exists(Path.Combine(AppContext.BaseDirectory, "Assets", "ffmpeg", "bin", TestPlatform.FfmpegName))
+                || File.Exists(Path.Combine(AppContext.BaseDirectory, TestPlatform.FfmpegName));
 
             var pathWithRelativeFirst = $"{relativeName}{Path.PathSeparator}.{Path.PathSeparator}{absoluteDir}";
             var resolved = CliAudioConverter.LocateFfmpegDirectory(configuredPath: null, pathEnv: pathWithRelativeFirst);
@@ -313,5 +313,88 @@ public sealed class CliSettingsServiceTests : IDisposable
         Assert.Equal("\"plain\"", decodedRegSz);
 
         Assert.Null(WinRtSettingsHiveReader.DecodeString(4, [1, 0, 0, 0])); // REG_DWORD ignored
+    }
+
+    [Fact]
+    public async Task SideloadPackageFamilyAndSpotifySettings_AreRecognizedWithoutLeakingSecrets()
+    {
+        Assert.True(CliSettingsService.IsFluentDlPackageFamily(CliSettingsService.PackagedSideloadFamily));
+        var candidates = CliSettingsService.DefaultCandidates(@"C:\FakeLocal", cliConfigPath: Path.Combine(_tempDir, "cli.json"), includeDesktop: true);
+        Assert.Contains(candidates, c =>
+            c.Kind == SettingsSourceKinds.PackagedSideloadHive
+            && c.Path.Contains(CliSettingsService.PackagedSideloadFamily, StringComparison.OrdinalIgnoreCase));
+
+        var values = new Dictionary<string, string>
+        {
+            [SettingKeys.SpotifyClientId] = "\"secret-spotify-client-id\"",
+            [SettingKeys.SpotifyClientSecret] = "\"secret-spotify-client-secret\"",
+            [SettingKeys.SpotifyUserSession] = JsonSerializer.Serialize(FluentDL.Services.SecretStorage.ProtectString("secret-spotify-user-session")),
+        };
+
+        Assert.True(CliSettingsService.HasAnySourceCredentials(values));
+
+        var settings = CliSettingsService.CreateInMemory(values);
+        var report = await settings.BuildCheckReportAsync(ffmpegAvailable: false);
+        var serialized = JsonSerializer.Serialize(report);
+
+        Assert.True(report.Sources.Spotify);
+        Assert.True(report.Sources.SpotifyUser);
+        Assert.DoesNotContain("secret-spotify", serialized, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task SpotifySessionRotation_IgnoresUnsetAndSameRefreshTokenReEncryption()
+    {
+        using var diagEmpty = new StringWriter();
+        var emptySettings = CliSettingsService.CreateInMemory(diagnostics: diagEmpty);
+        await emptySettings.SaveSettingAsync(SettingKeys.SpotifyUserSession, "");
+        Assert.Equal(string.Empty, diagEmpty.ToString());
+
+        var entropy = Encoding.UTF8.GetBytes("FluentDL.SpotifyUserSession.v1");
+        string Protect(string refreshToken) =>
+            FluentDL.Services.SecretStorage.ProtectString(JsonSerializer.Serialize(new { RefreshToken = refreshToken }), entropy);
+
+        using var diag = new StringWriter();
+        var settings = CliSettingsService.CreateInMemory(
+            new Dictionary<string, string> { [SettingKeys.SpotifyUserSession] = JsonSerializer.Serialize(Protect("refresh-v1")) },
+            diagnostics: diag);
+
+        // Fresh DPAPI ciphertext for the exact same refresh token produces no warning.
+        await settings.SaveSettingAsync(SettingKeys.SpotifyUserSession, Protect("refresh-v1"));
+        Assert.Equal(string.Empty, diag.ToString());
+
+        // A rotated refresh token emits a single non-secret warning.
+        await settings.SaveSettingAsync(SettingKeys.SpotifyUserSession, Protect("refresh-v2"));
+        var output = diag.ToString();
+        Assert.Contains("Spotify rotated", output, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("refresh-v1", output, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("refresh-v2", output, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [UnixFact]
+    public async Task Unix_WindowsDpapiBlobs_ReportUnconfiguredAndClearQuietly()
+    {
+        var dpapiBlob = Convert.ToBase64String(new byte[] { 1, 0, 0, 0, 0xD0, 0x8C, 0x9D, 0xDF });
+        var values = new Dictionary<string, string>
+        {
+            [SettingKeys.TidalDownloadSession] = JsonSerializer.Serialize(dpapiBlob),
+            [SettingKeys.TidalRefreshToken] = JsonSerializer.Serialize(dpapiBlob),
+            [SettingKeys.SpotifyClientId] = "\"spotify-id\"",
+            [SettingKeys.SpotifyClientSecret] = "\"spotify-secret\"",
+            [SettingKeys.SpotifyUserSession] = JsonSerializer.Serialize(dpapiBlob),
+        };
+
+        using var diag = new StringWriter();
+        var settings = CliSettingsService.CreateInMemory(values, diagnostics: diag);
+        var report = await settings.BuildCheckReportAsync(ffmpegAvailable: false);
+        Assert.False(report.Sources.Tidal);
+        Assert.True(report.Sources.Spotify);
+        Assert.False(report.Sources.SpotifyUser);
+
+        // Clearing unreadable DPAPI blobs on Unix does not emit misleading rotation/cleared warnings.
+        await settings.SaveSettingAsync(SettingKeys.TidalDownloadSession, "");
+        await settings.SaveSettingAsync(SettingKeys.TidalRefreshToken, "");
+        await settings.SaveSettingAsync(SettingKeys.SpotifyUserSession, "");
+        Assert.Equal(string.Empty, diag.ToString());
     }
 }

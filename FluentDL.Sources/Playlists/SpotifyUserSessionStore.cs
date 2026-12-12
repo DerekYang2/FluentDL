@@ -27,8 +27,7 @@ internal sealed class SpotifyUserSessionStore(ILocalSettingsService settings)
             Session? session;
             try
             {
-                if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
-                var bytes = ProtectedData.Unprotect(Convert.FromBase64String(saved), Entropy, DataProtectionScope.CurrentUser);
+                var bytes = SecretStorage.Unprotect(saved, Entropy);
                 try { session = JsonSerializer.Deserialize<Session>(bytes); }
                 finally { CryptographicOperations.ZeroMemory(bytes); }
             }
@@ -55,12 +54,10 @@ internal sealed class SpotifyUserSessionStore(ILocalSettingsService settings)
         try
         {
             if (!isCurrent()) return;
-            if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
             var bytes = JsonSerializer.SerializeToUtf8Bytes(session);
             try
             {
-                var encrypted = ProtectedData.Protect(bytes, Entropy, DataProtectionScope.CurrentUser);
-                await settings.SaveSettingAsync(SettingKeys.SpotifyUserSession, Convert.ToBase64String(encrypted));
+                await settings.SaveSettingAsync(SettingKeys.SpotifyUserSession, SecretStorage.Protect(bytes, Entropy));
             }
             finally { CryptographicOperations.ZeroMemory(bytes); }
         }

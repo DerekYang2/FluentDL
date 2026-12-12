@@ -548,7 +548,9 @@ namespace FluentDL.Services.Sources
                 // Loop through and check if isrc matches
                 foreach (var track in response.Tracks.Items)
                 {
-                    if (track.ExternalIds["isrc"] == isrc)
+                    if (track.ExternalIds != null
+                        && track.ExternalIds.TryGetValue("isrc", out var trackIsrc)
+                        && string.Equals(trackIsrc, isrc, StringComparison.OrdinalIgnoreCase))
                     {
                         return ConvertSongSearchObject(track);
                     }
@@ -1112,12 +1114,16 @@ namespace FluentDL.Services.Sources
                 return null;
             }
 
+            string? isrc = null;
+            track.ExternalIds?.TryGetValue("isrc", out isrc);
+            var imageUrl = track.Album.Images is { Count: > 1 } ? track.Album.Images[1].Url : track.Album.Images?.FirstOrDefault()?.Url ?? string.Empty;
+
             return new SongSearchObject
             {
                 Source = SourceIds.Spotify,
                 Title = track.Name,
                 Artists = artistCsv,
-                ImageLocation = track.Album.Images[1].Url, // Medium image, 300x300
+                ImageLocation = imageUrl, // Medium image, 300x300
                 Id = track.Id,
                 ReleaseDate = track.Album.ReleaseDate,
                 Duration = ((int)Math.Round(track.DurationMs / 1000.0)).ToString(),
@@ -1125,7 +1131,7 @@ namespace FluentDL.Services.Sources
                 AlbumName = track.Album.Name,
                 Explicit = track.Explicit,
                 TrackPosition = track.TrackNumber.ToString(),
-                Isrc = track.ExternalIds["isrc"],
+                Isrc = isrc,
             };
         }
 
@@ -1185,55 +1191,104 @@ namespace FluentDL.Services.Sources
             {
                 return;
             }
-            FullTrack? track = null;
-            try
+            if (spotifyWebService == null && spotify != null)
             {
-                track = await spotify.Tracks.Get(id) ?? throw new Exception("Track not found");
-                var fullAlbum = await spotify.Albums.Get(track.Album.Id); // Get the full album for genres + upc
-                var artistList = track.Artists.Select(a => a.Name);
-                var albumArtistList = fullAlbum.Artists.Select(a => a.Name);
-
-                var metadata = new MetadataObject(filePath)
+                try
                 {
-                    Title = track.Name,
-                    Artists = artistList.ToArray(),
-                    AlbumName = track.Album.Name,
-                    AlbumArtists = albumArtistList.ToArray(),
-                    Isrc = track.ExternalIds["isrc"],
-                    ReleaseDate = DateTime.Parse(track.Album.ReleaseDate),
-                    AlbumArtPath = track.Album.Images.First().Url, // First is the largest image
-                    TrackNumber = track.TrackNumber,
-                    TrackTotal = track.Album.TotalTracks,
-                    Upc = fullAlbum.ExternalIds["upc"],
-                    Url = track.Uri,
-                };
+                    var track = await spotify.Tracks.Get(id) ?? throw new Exception("Track not found");
+                    FullAlbum? fullAlbum = null;
+                    try
+                    {
+                        if (!string.IsNullOrWhiteSpace(track.Album?.Id))
+                            fullAlbum = await spotify.Albums.Get(track.Album.Id);
+                    }
+                    catch (Exception albumEx)
+                    {
+                        Debug.WriteLine("Spotify album metadata lookup skipped: " + albumEx.Message);
+                    }
 
-                await metadata.SaveAsync();
-            }
-            catch (Exception e) 
-            {
-                var songObj = await GetTrack(id);
+                    var artistList = track.Artists.Select(a => a.Name);
+                    var albumArtistList = fullAlbum?.Artists?.Select(a => a.Name)
+                        ?? track.Album?.Artists?.Select(a => a.Name)
+                        ?? artistList;
+                    string? isrc = null;
+                    track.ExternalIds?.TryGetValue("isrc", out isrc);
+                    if (string.IsNullOrWhiteSpace(isrc))
+                    {
+                        try { isrc = await injectedIsrcService.GetIsrc(id); } catch { }
+                    }
+                    string? upc = null;
+                    fullAlbum?.ExternalIds?.TryGetValue("upc", out upc);
 
-                if (songObj == null)
-                {
+                    var metadata = new MetadataObject(filePath)
+                    {
+                        Title = track.Name,
+                        Artists = artistList.ToArray(),
+                        AlbumName = track.Album?.Name,
+                        AlbumArtists = albumArtistList.ToArray(),
+                        Isrc = string.IsNullOrWhiteSpace(isrc) ? null : isrc.Trim(),
+                        ReleaseDate = ParseSpotifyReleaseDate(track.Album?.ReleaseDate),
+                        AlbumArtPath = track.Album?.Images?.FirstOrDefault()?.Url, // First is the largest image
+                        TrackNumber = track.TrackNumber > 0 ? track.TrackNumber : null,
+                        TrackTotal = track.Album?.TotalTracks > 0 ? track.Album.TotalTracks : null,
+                        Upc = upc,
+                        Url = track.Uri,
+                    };
+
+                    await metadata.SaveAsync();
                     return;
                 }
-
-                var metadata = new MetadataObject(filePath)
+                catch (Exception)
                 {
-                    Title = songObj.Title,
-                    Artists = songObj.Artists.Split(", "),
-                    AlbumName = songObj.AlbumName,
-                    AlbumArtists = songObj.Artists.Split(", "),
-                    Isrc = songObj.Isrc,
-                    ReleaseDate = DateTime.TryParse(songObj.ReleaseDate, out var dt) ? dt : null,
-                    AlbumArtPath = songObj.ImageLocation,
-                    TrackNumber = int.TryParse(songObj.TrackPosition, out var tn) ? tn : null,
-                    Url = SourceCatalog.UrlOf(songObj),
-                };
-
-                await metadata.SaveAsync();
+                    // Fall through to web-player / GetTrack metadata fallback below.
+                }
             }
+
+            var songObj = await GetTrack(id);
+            if (songObj == null)
+            {
+                return;
+            }
+
+            var fallbackIsrc = songObj.Isrc;
+            if (string.IsNullOrWhiteSpace(fallbackIsrc))
+            {
+                fallbackIsrc = await GetIsrcFromId(id);
+            }
+
+            var fallbackMetadata = new MetadataObject(filePath)
+            {
+                Title = songObj.Title,
+                Artists = songObj.Artists.Split(", "),
+                AlbumName = songObj.AlbumName,
+                AlbumArtists = songObj.Artists.Split(", "),
+                Isrc = string.IsNullOrWhiteSpace(fallbackIsrc) ? null : fallbackIsrc.Trim(),
+                ReleaseDate = ParseSpotifyReleaseDate(songObj.ReleaseDate),
+                AlbumArtPath = songObj.ImageLocation,
+                TrackNumber = int.TryParse(songObj.TrackPosition, out var tn) && tn > 0 ? tn : null,
+                Url = SourceCatalog.UrlOf(songObj),
+            };
+
+            await fallbackMetadata.SaveAsync();
+        }
+
+        private static DateTime? ParseSpotifyReleaseDate(string? raw)
+        {
+            var trimmed = raw?.Trim();
+            if (string.IsNullOrEmpty(trimmed))
+                return null;
+            if (trimmed.Length == 4 && int.TryParse(trimmed, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var year)
+                && year is >= 1900 and <= 2100)
+                return new DateTime(year, 1, 1);
+            if (DateTime.TryParseExact(trimmed, ["yyyy-MM-dd", "yyyy-MM"], System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var exact))
+                return exact;
+            return DateTime.TryParse(
+                trimmed,
+                System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal,
+                out var dt)
+                ? dt.Date
+                : null;
         }
     }
 }

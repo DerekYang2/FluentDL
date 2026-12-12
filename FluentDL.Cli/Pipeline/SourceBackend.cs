@@ -2,9 +2,12 @@ using FluentDL.Contracts.Sources;
 using FluentDL.Core.Contracts.Services;
 using FluentDL.Core.Sources;
 using FluentDL.Models;
+using FluentDL.Services.CustomSpotify;
 using FluentDL.Services.Sources;
 using FluentDL.Services.Tidal;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace FluentDL.Cli.Pipeline;
 
@@ -41,6 +44,13 @@ public static class FluentDLBackendFactory
         var services = new ServiceCollection();
         services.AddSingleton(settings);
         services.AddSingleton(audioConverter);
+        services.AddMemoryCache();
+        services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
+        services.AddHttpClient();
+        services.AddSingleton<IClientTokenService, ClientTokenService>();
+        services.AddHttpClient<ISpotifyISRCService, SpotifyISRCService>();
+        services.AddSingleton<ISpotifyWebService, SpotifyWebService>();
+        services.AddSource<SpotifySource>();
         services.AddSource<QobuzSource>();
         services.AddSource<DeezerSource>();
         services.AddSource<YoutubeSource>();

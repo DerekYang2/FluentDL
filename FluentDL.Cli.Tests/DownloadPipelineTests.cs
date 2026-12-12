@@ -91,7 +91,8 @@ public sealed class DownloadPipelineTests
             stderr,
             verifyDownloadedFileExists: false);
 
-        var exitCode = await pipeline.ExecuteAsync(payload, MakeOptions(sources: [SourceIds.Qobuz], removeDone: true), @"C:\Music", null, CancellationToken.None);
+        var music = Path.Combine(Path.GetPathRoot(Path.GetTempPath())!, "Music");
+        var exitCode = await pipeline.ExecuteAsync(payload, MakeOptions(sources: [SourceIds.Qobuz], removeDone: true), music, null, CancellationToken.None);
 
         Assert.Equal(0, exitCode);
         Assert.Equal(["999111"], qobuz.NativeIdCalls);
@@ -110,7 +111,7 @@ public sealed class DownloadPipelineTests
         Assert.Equal("done", done.GetProperty("type").GetString());
         Assert.Equal(7, done.GetProperty("id").GetInt64());
         Assert.Equal("Downloaded (Qobuz)", done.GetProperty("status").GetString());
-        Assert.Equal(@"C:\Music\1. Daft Punk - Digital Love [GBDUW0000059].flac", done.GetProperty("path").GetString());
+        Assert.Equal(Path.Combine(music, "1. Daft Punk - Digital Love [GBDUW0000059].flac"), done.GetProperty("path").GetString());
         Assert.True(done.GetProperty("remove").GetBoolean());
     }
 

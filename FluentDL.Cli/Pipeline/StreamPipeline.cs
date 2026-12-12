@@ -89,7 +89,7 @@ public sealed class StreamPipeline
 
         if (_ytdlp is null || !_ytdlp.IsAvailable)
         {
-            LogDiag("Preview mode skipped: yt-dlp.exe is not available.");
+            LogDiag("Preview mode skipped: yt-dlp is not available.");
             return StreamResponse.Miss();
         }
 
@@ -388,7 +388,7 @@ public sealed class StreamPipeline
         }
         else if (options.PreferYtdlp)
         {
-            LogDiag("yt-dlp.exe was not found; falling back to built-in YouTube source.");
+            LogDiag("yt-dlp was not found; falling back to built-in YouTube source.");
         }
 
         if (backend is null)

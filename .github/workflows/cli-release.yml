@@ -1,0 +1,288 @@
+name: CLI release
+
+# Builds self-contained fluentdl-cli archives for Windows, Linux and macOS, checks that each one starts, and attaches
+# them with SHA-256 checksums and a winget manifest to a draft GitHub release. Review the draft under Releases, edit its
+# notes and publish it; nothing is public until then. Start it by pushing a tag such as cli-v1.0.0, or from the Actions
+# tab with "Run workflow" and a version such as 1.0.0.
+# IMPORTANT: GitHub's Web UI defaults "Set as the latest release" to checked when publishing a draft. Uncheck it before
+# publishing (or publish via `gh release edit cli-v<version> --draft=false --latest=false`) so FluentDL Desktop's
+# `/releases/latest` update check stays pointed at the desktop release.
+on:
+  push:
+    tags: ['cli-v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release, such as 1.0.0. Publishing the draft creates the cli-v<version> tag on the chosen branch.
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - id: version
+        name: Check the version
+        env:
+          VERSION: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
+        run: |
+          VERSION="${VERSION#cli-v}"
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ ]]; then
+            echo "::error::'$VERSION' isn't a version like 1.0.0 or 1.1.0-beta.1."
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+  tests:
+    name: Tests (${{ matrix.runner }})
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-latest, ubuntu-latest, macos-15]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Windows'
+        uses: ./.github/actions/lfs-pull
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      # Windows runs both net10.0 and net10.0-windows10.0.22621.0. Linux and macOS only have net10.0.
+      - name: Run the tests
+        shell: bash
+        run: |
+          framework=()
+          if [[ "$RUNNER_OS" != "Windows" ]]; then framework=(-f net10.0); fi
+          dotnet test FluentDL.Core.Tests/FluentDL.Core.Tests.csproj -c Release
+          dotnet test FluentDL.Cli.Tests/FluentDL.Cli.Tests.csproj -c Release "${framework[@]}"
+
+  publish:
+    name: Publish (${{ matrix.rid }})
+    needs: [version, tests]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Windows builds use the Windows target, which adds FluentDL's MSIX settings support and bundles ffmpeg.exe.
+          - rid: win-x64
+            runner: windows-latest
+            framework: net10.0-windows10.0.22621.0
+            archive: zip
+          - rid: win-arm64
+            runner: windows-11-arm
+            framework: net10.0-windows10.0.22621.0
+            archive: zip
+          - rid: linux-x64
+            runner: ubuntu-latest
+            framework: net10.0
+            archive: tar.gz
+          # GitHub's Arm64 Linux runners are free for public repositories.
+          - rid: linux-arm64
+            runner: ubuntu-24.04-arm
+            framework: net10.0
+            archive: tar.gz
+          # macOS builds run on macOS so the SDK signs the executables. The Arm64 runner checks osx-x64 under Rosetta.
+          - rid: osx-arm64
+            runner: macos-15
+            framework: net10.0
+            archive: tar.gz
+          - rid: osx-x64
+            runner: macos-15
+            framework: net10.0
+            archive: tar.gz
+    runs-on: ${{ matrix.runner }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      NAME: fluentdl-cli-${{ needs.version.outputs.version }}-${{ matrix.rid }}
+      RID: ${{ matrix.rid }}
+      FRAMEWORK: ${{ matrix.framework }}
+      ARCHIVE: ${{ matrix.archive }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Windows'
+        uses: ./.github/actions/lfs-pull
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      # FluentDL's TIDAL app, built into the release (see FluentDL.Sources.csproj). Repository secrets. They're set
+      # only for this step, because fluentdl-cli reads FLUENTDL_TIDAL_CLIENT_ID and FLUENTDL_TIDAL_CLIENT_SECRET at
+      # run time as overrides.
+      - name: Publish
+        shell: bash
+        env:
+          FLUENTDL_TIDAL_CLIENT_ID: ${{ secrets.TIDAL_CLIENT_ID }}
+          FLUENTDL_TIDAL_CLIENT_SECRET: ${{ secrets.TIDAL_CLIENT_SECRET }}
+          FLUENTDL_TIDAL_DOWNLOAD_CLIENT_ID: ${{ secrets.TIDAL_DOWNLOAD_CLIENT_ID }}
+          FLUENTDL_TIDAL_DOWNLOAD_CONFIG_URL: ${{ vars.TIDAL_DOWNLOAD_CONFIG_URL }}
+        run: |
+          if [[ -z "$FLUENTDL_TIDAL_CLIENT_ID" || -z "$FLUENTDL_TIDAL_CLIENT_SECRET" ]]; then
+            echo "::warning::The TIDAL_CLIENT_ID and TIDAL_CLIENT_SECRET repository secrets are missing, so TIDAL needs the user's own client ID and secret."
+          fi
+          dotnet publish FluentDL.Cli/FluentDL.Cli.csproj -c Release \
+            -f "$FRAMEWORK" -r "$RID" --self-contained true \
+            -p:Version="$VERSION" -o "$RUNNER_TEMP/publish/$NAME"
+      - name: Check the published files
+        shell: bash
+        run: |
+          dir="$RUNNER_TEMP/publish/$NAME"
+          exe=fluentdl-cli
+          if [[ "$RID" == win-* ]]; then exe=fluentdl-cli.exe; fi
+          required=("$exe" hydrate-plugin.json)
+          if [[ "$RID" == win-* ]]; then required+=(Assets/ffmpeg/bin/ffmpeg.exe); fi
+          for file in "${required[@]}"; do
+            if [[ ! -f "$dir/$file" ]]; then
+              echo "::error::$file is missing from the $RID build."
+              exit 1
+            fi
+          done
+          if [[ "$RID" != win-* ]]; then
+            chmod +x "$dir/$exe"
+            if [[ ! -x "$dir/$exe" ]]; then
+              echo "::error::$exe is not executable in the $RID build."
+              exit 1
+            fi
+          fi
+          # An LFS pointer instead of the real ffmpeg.exe is a few hundred bytes.
+          if [[ "$RID" == win-* && $(wc -c < "$dir/Assets/ffmpeg/bin/ffmpeg.exe") -lt 1000000 ]]; then
+            echo "::error::Assets/ffmpeg/bin/ffmpeg.exe is an LFS pointer, not the real program."
+            exit 1
+          fi
+      - name: Check that the native build starts
+        shell: bash
+        run: |
+          dir="$RUNNER_TEMP/publish/$NAME"
+          exe="$dir/fluentdl-cli"
+          if [[ "$RID" == win-* ]]; then exe="$dir/fluentdl-cli.exe"; fi
+          if [[ "$RID" == osx-x64 ]] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+            echo "::notice::Rosetta isn't installed on this runner, so the osx-x64 build wasn't started."
+            exit 0
+          fi
+          # Use an empty settings file so the checks never depend on the runner's environment.
+          export FLUENTDL_SETTINGS_PATH="$RUNNER_TEMP/smoke-settings.json"
+          echo '{}' > "$FLUENTDL_SETTINGS_PATH"
+          "$exe" --help > "$RUNNER_TEMP/help.txt"
+          grep -q 'fluentdl-cli config set' "$RUNNER_TEMP/help.txt"
+          "$exe" check-settings | tee "$RUNNER_TEMP/check.json"
+          grep -q '"loaded": true' "$RUNNER_TEMP/check.json"
+          "$exe" config path | tee "$RUNNER_TEMP/path.json"
+          grep -q '"ok": true' "$RUNNER_TEMP/path.json"
+          if [[ "$RID" == win-* ]]; then
+            grep -q '"ffmpegAvailable": true' "$RUNNER_TEMP/check.json"
+          fi
+      - name: Create the archive
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/dist"
+          cd "$RUNNER_TEMP/publish"
+          if [[ "$ARCHIVE" == zip ]]; then
+            # fluentdl-cli.exe sits at the ZIP's root, where the winget manifest expects it. .NET writes the entries
+            # with forward slashes, which every unzip tool reads.
+            pwsh -NoProfile -Command "Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::CreateFromDirectory('$NAME', '$RUNNER_TEMP/dist/$NAME.zip', [System.IO.Compression.CompressionLevel]::Optimal, \$false)"
+          else
+            COPYFILE_DISABLE=1 tar -czf "$RUNNER_TEMP/dist/$NAME.tar.gz" "$NAME"
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/dist/${{ env.NAME }}.${{ matrix.archive }}
+          archive: false
+          if-no-files-found: error
+
+  release:
+    name: Draft release
+    needs: [version, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.version.outputs.version }}
+      TAG: cli-v${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: fluentdl-cli-*
+          path: dist
+          merge-multiple: true
+          skip-decompress: true
+      - name: Check the archives and write checksums
+        run: |
+          cd dist
+          files=(
+            "fluentdl-cli-$VERSION-win-x64.zip"
+            "fluentdl-cli-$VERSION-win-arm64.zip"
+            "fluentdl-cli-$VERSION-linux-x64.tar.gz"
+            "fluentdl-cli-$VERSION-linux-arm64.tar.gz"
+            "fluentdl-cli-$VERSION-osx-arm64.tar.gz"
+            "fluentdl-cli-$VERSION-osx-x64.tar.gz"
+          )
+          for file in "${files[@]}"; do
+            if [[ ! -f "$file" ]]; then
+              echo "::error::$file wasn't downloaded. The dist folder has: $(printf '%s ' *)"
+              exit 1
+            fi
+          done
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Generate the winget manifest
+        shell: pwsh
+        run: |
+          $sums = @{}
+          foreach ($line in Get-Content dist/SHA256SUMS.txt) {
+            $hash, $file = $line -split '\s+\*?', 2
+            $sums[$file] = $hash
+          }
+          ./scripts/generate-winget-manifest.ps1 `
+            -Version $env:VERSION `
+            -X64Sha256 $sums["fluentdl-cli-$($env:VERSION)-win-x64.zip"] `
+            -Arm64Sha256 $sums["fluentdl-cli-$($env:VERSION)-win-arm64.zip"] `
+            -Repo $env:GH_REPO `
+            -OutDir winget
+          Compress-Archive -Path winget/* -DestinationPath "dist/fluentdl-cli-$($env:VERSION)-winget-manifest.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: winget-manifest
+          path: winget
+      - name: Create the draft release, or replace a draft's files
+        run: |
+          assets=(dist/fluentdl-cli-"$VERSION"-* dist/SHA256SUMS.txt)
+          notes="$RUNNER_TEMP/notes.md"
+          {
+            echo "fluentdl-cli $VERSION for Windows (x64, Arm64), Linux (x64, Arm64) and macOS (Apple silicon, Intel)."
+            echo ""
+            echo "The archives are self-contained, so they don't need .NET installed. Windows archives include ffmpeg.exe; on Linux and macOS, install ffmpeg (and yt-dlp for YouTube) from your package manager."
+            echo ""
+            echo "The macOS builds aren't notarized. If macOS blocks fluentdl-cli after a browser download, run \`xattr -dr com.apple.quarantine\` on the extracted folder."
+            echo ""
+            echo "Set up sign-ins with \`fluentdl-cli config set <key> --stdin\` or FLUENTDL_* environment variables. Run \`fluentdl-cli --help\` for details."
+            echo ""
+            echo "SHA-256 checksums:"
+            echo '```'
+            cat dist/SHA256SUMS.txt
+            echo '```'
+          } > "$notes"
+
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [[ "$draft" != "true" ]]; then
+              echo "::error::Release $TAG is already published, so its files weren't replaced."
+              exit 1
+            fi
+            gh release upload "$TAG" "${assets[@]}" --clobber
+            gh release edit "$TAG" --notes-file "$notes"
+          else
+            gh release create "$TAG" "${assets[@]}" --draft --latest=false --title "fluentdl-cli $VERSION" --notes-file "$notes" --target "$GITHUB_SHA"
+          fi
+          {
+            echo "Draft release $TAG: $(gh release view "$TAG" --json url --jq .url)"
+            echo ""
+            echo "**Important before publishing:** GitHub's Web UI checks \"Set as the latest release\" by default when publishing a draft. Uncheck that box (or publish with \`gh release edit $TAG --draft=false --latest=false\`) so FluentDL Desktop's \`/releases/latest\` update check stays pointed at the desktop app."
+            echo ""
+            echo "After publishing, submit the winget manifest (the winget-manifest artifact, also attached to the release) to microsoft/winget-pkgs under manifests/d/DerekYang2/FluentDL/CLI/$VERSION."
+          } >> "$GITHUB_STEP_SUMMARY"

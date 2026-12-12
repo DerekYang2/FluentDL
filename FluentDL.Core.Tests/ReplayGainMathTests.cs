@@ -6,6 +6,11 @@ namespace FluentDL.Core.Tests;
 [TestClass]
 public class ReplayGainMathTests
 {
+    // Rooted paths for the current platform, so folder grouping works on Linux and macOS too.
+    private static readonly string MusicRoot = Path.Combine(Path.GetPathRoot(Path.GetTempPath())!, "Music");
+
+    private static string M(params string[] parts) => Path.Combine([MusicRoot, .. parts]);
+
     [DataTestMethod]
     [DataRow(-23.0, 0.0, 5.0)]
     [DataRow(-12.3, 0.0, -5.7)]
@@ -78,13 +83,13 @@ public class ReplayGainMathTests
         // Arrange
         var tracks = new[]
         {
-            new ReplayGainTrack(@"C:\Music\A\01.flac", "Album", "Artist"),
-            new ReplayGainTrack(@"C:\Music\B\02.flac", "album", "artist"),
-            new ReplayGainTrack(@"C:\Music\C\01.flac", "Album", "Someone Else"),
-            new ReplayGainTrack(@"C:\Music\D\01.flac", "Greatest Hits", null),
-            new ReplayGainTrack(@"C:\Music\E\01.flac", "Greatest Hits", null),
-            new ReplayGainTrack(@"C:\Music\F\01.flac", null, null),
-            new ReplayGainTrack(@"C:\Music\F\02.flac", "", "Artist"),
+            new ReplayGainTrack(M("A", "01.flac"), "Album", "Artist"),
+            new ReplayGainTrack(M("B", "02.flac"), "album", "artist"),
+            new ReplayGainTrack(M("C", "01.flac"), "Album", "Someone Else"),
+            new ReplayGainTrack(M("D", "01.flac"), "Greatest Hits", null),
+            new ReplayGainTrack(M("E", "01.flac"), "Greatest Hits", null),
+            new ReplayGainTrack(M("F", "01.flac"), null, null),
+            new ReplayGainTrack(M("F", "02.flac"), "", "Artist"),
         };
 
         // Act
@@ -94,7 +99,7 @@ public class ReplayGainMathTests
         var sizes = albums.Select(album => album.Count).OrderByDescending(count => count).ToArray();
         CollectionAssert.AreEqual(new[] { 2, 2, 1, 1, 1 }, sizes);
         Assert.IsTrue(albums.Any(album => album.Count == 2 && album.All(track => track.Album?.Equals("album", StringComparison.OrdinalIgnoreCase) == true)));
-        Assert.IsTrue(albums.Any(album => album.Count == 2 && album.All(track => track.Path.StartsWith(@"C:\Music\F\"))));
+        Assert.IsTrue(albums.Any(album => album.Count == 2 && album.All(track => track.Path.StartsWith(M("F") + Path.DirectorySeparatorChar))));
     }
 
     [TestMethod]
@@ -104,21 +109,21 @@ public class ReplayGainMathTests
         // album of the same name, and a third folder disagrees about the artist, so nothing is guessed there.
         var tracks = new[]
         {
-            new ReplayGainTrack(@"C:\Music\A\01.flac", "Album", "Artist"),
-            new ReplayGainTrack(@"C:\Music\A\02.flac", "Album", null),
-            new ReplayGainTrack(@"C:\Music\B\01.flac", "Album", "Other"),
-            new ReplayGainTrack(@"C:\Music\C\01.flac", "Album", "One"),
-            new ReplayGainTrack(@"C:\Music\C\02.flac", "Album", "Two"),
-            new ReplayGainTrack(@"C:\Music\C\03.flac", "Album", null),
+            new ReplayGainTrack(M("A", "01.flac"), "Album", "Artist"),
+            new ReplayGainTrack(M("A", "02.flac"), "Album", null),
+            new ReplayGainTrack(M("B", "01.flac"), "Album", "Other"),
+            new ReplayGainTrack(M("C", "01.flac"), "Album", "One"),
+            new ReplayGainTrack(M("C", "02.flac"), "Album", "Two"),
+            new ReplayGainTrack(M("C", "03.flac"), "Album", null),
         };
 
         // Act
         var albums = ReplayGainMath.GroupByAlbum(tracks, track => track, singleAlbum: false);
 
         // Assert
-        var folderA = albums.Single(album => album.Any(track => track.Path == @"C:\Music\A\02.flac"));
-        CollectionAssert.AreEquivalent(new[] { @"C:\Music\A\01.flac", @"C:\Music\A\02.flac" }, folderA.Select(track => track.Path).ToList());
-        Assert.AreEqual(1, albums.Single(album => album.Any(track => track.Path == @"C:\Music\C\03.flac")).Count);
+        var folderA = albums.Single(album => album.Any(track => track.Path == M("A", "02.flac")));
+        CollectionAssert.AreEquivalent(new[] { M("A", "01.flac"), M("A", "02.flac") }, folderA.Select(track => track.Path).ToList());
+        Assert.AreEqual(1, albums.Single(album => album.Any(track => track.Path == M("C", "03.flac"))).Count);
     }
 
     [TestMethod]

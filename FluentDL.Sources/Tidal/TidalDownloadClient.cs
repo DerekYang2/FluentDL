@@ -31,7 +31,8 @@ public sealed class TidalDownloadClient
     public TidalDownloadClient(ILocalSettingsService settings) : this(settings, new HttpClient()) { }
     internal TidalDownloadClient(ILocalSettingsService settings, HttpClient http) => (this.settings, this.http) = (settings, http);
 
-    public async Task<bool> HasSessionAsync() => !string.IsNullOrEmpty(await settings.ReadSettingAsync<string>(SettingKeys.TidalDownloadSession));
+    public async Task<bool> HasSessionAsync() =>
+        SecretStorage.CanReadOnCurrentPlatform(await settings.ReadSettingAsync<string>(SettingKeys.TidalDownloadSession));
 
     /// <summary>The download account identity, saved with the encrypted session. Older sessions recover it on refresh.</summary>
     public async Task<string?> GetAccountNameAsync(CancellationToken token = default) => (await GetSessionAsync(token))?.AccountName;
@@ -234,9 +235,9 @@ public sealed class TidalDownloadClient
                 if (string.IsNullOrEmpty(saved)) return null;
                 try
                 {
-                    if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
-                    var bytes = ProtectedData.Unprotect(Convert.FromBase64String(saved), null, DataProtectionScope.CurrentUser);
-                    session = JsonSerializer.Deserialize<Session>(bytes);
+                    var bytes = SecretStorage.Unprotect(saved);
+                    try { session = JsonSerializer.Deserialize<Session>(bytes); }
+                    finally { CryptographicOperations.ZeroMemory(bytes); }
                 }
                 catch (Exception e) when (e is CryptographicException or FormatException or JsonException)
                 {
@@ -294,9 +295,9 @@ public sealed class TidalDownloadClient
 
     private Task SaveAsync(Session value)
     {
-        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
-        var bytes = ProtectedData.Protect(JsonSerializer.SerializeToUtf8Bytes(value), null, DataProtectionScope.CurrentUser);
-        return settings.SaveSettingAsync(SettingKeys.TidalDownloadSession, Convert.ToBase64String(bytes));
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(value);
+        try { return settings.SaveSettingAsync(SettingKeys.TidalDownloadSession, SecretStorage.Protect(bytes)); }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
     }
 
     private async Task<string> ClientIdAsync(CancellationToken token)

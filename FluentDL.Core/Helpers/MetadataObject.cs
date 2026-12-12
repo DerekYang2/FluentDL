@@ -149,30 +149,41 @@ namespace FluentDL.Helpers
             AudioSampleRate = tfile.Properties.AudioSampleRate;
             BitsPerSample = tfile.Properties.BitsPerSample;
 
-            if (Path.GetExtension(tfile.Name) == ".flac" || Path.GetExtension(tfile.Name) == ".ogg") // Both .flac and .ogg files use the XiphComments
+            var ext = Path.GetExtension(tfile.Name).ToLowerInvariant();
+            if (ext is ".flac" or ".ogg" or ".opus") // FLAC, OGG, and OPUS files use XiphComments
             {
-                var custom = (TagLib.Ogg.XiphComment)tfile.GetTag(TagLib.TagTypes.Xiph);
-
-                // Release Date tag
-                if (DateTime.TryParse(custom.GetFirstField("DATE"), out var date))
+                var custom = (TagLib.Ogg.XiphComment?)tfile.GetTag(TagLib.TagTypes.Xiph);
+                if (custom != null)
                 {
-                    ReleaseDate = date;
-                }
+                    // Release Date tag
+                    if (DateTime.TryParse(custom.GetFirstField("DATE"), out var date))
+                    {
+                        ReleaseDate = date;
+                    }
 
-                // UPC tag
-                Upc = custom.GetFirstField("UPC");
-                Url = custom.GetFirstField("URL");
+                    // UPC and URL tags
+                    Upc = custom.GetFirstField("UPC");
+                    Url = custom.GetFirstField("URL");
+                }
             }
-            else if (Path.GetExtension(tfile.Name) == ".mp3")
+            else if (ext == ".mp3")
             {
-                var custom = (TagLib.Id3v2.Tag)tfile.GetTag(TagTypes.Id3v2, true);
-                // Release Date tag
-                if (DateTime.TryParse(custom.GetTextAsString("TDRL"), out var date))
+                var custom = (TagLib.Id3v2.Tag?)tfile.GetTag(TagTypes.Id3v2, true);
+                if (custom != null)
                 {
-                    ReleaseDate = date;
-                }
+                    // Release Date tag
+                    if (DateTime.TryParse(custom.GetTextAsString("TDRL"), out var date))
+                    {
+                        ReleaseDate = date;
+                    }
 
-                Url = custom.GetTextAsString("WOAS");
+                    Url = custom.GetTextAsString("WOAS");
+                }
+            }
+            else if (ext is ".m4a" or ".mp4")
+            {
+                var apple = (TagLib.Mpeg4.AppleTag?)tfile.GetTag(TagTypes.Apple);
+                Url = apple?.GetDashBox("com.apple.iTunes", "URL");
             }
         }
 
@@ -219,18 +230,22 @@ namespace FluentDL.Helpers
                 tfile.Tag.Title = Title;
                 tfile.Tag.Genres = Genres;
                 tfile.Tag.ISRC = Isrc;
-                tfile.Tag.Track = Convert.ToUInt32(TrackNumber);
-                tfile.Tag.TrackCount = Convert.ToUInt32(TrackTotal);
+                if (TrackNumber is > 0)
+                    tfile.Tag.Track = Convert.ToUInt32(TrackNumber.Value);
+                if (TrackTotal is > 0)
+                    tfile.Tag.TrackCount = Convert.ToUInt32(TrackTotal.Value);
 
                 // CUSTOM TAGS: https://wiki.hydrogenaud.io/index.php?title=Tag_Mapping
 
-                if (Path.GetExtension(tfile.Name) == ".flac" || Path.GetExtension(tfile.Name) == ".ogg")
+                var ext = Path.GetExtension(tfile.Name).ToLowerInvariant();
+                if (ext is ".flac" or ".ogg" or ".opus")
                 {
-                    var custom = (TagLib.Ogg.XiphComment)tfile.GetTag(TagLib.TagTypes.Xiph);
+                    var custom = (TagLib.Ogg.XiphComment)tfile.GetTag(TagLib.TagTypes.Xiph, true);
 
                     // Override TRACKNUMBER tag again to prevent using "two-digit zero-filled value"
                     // See https://github.com/mono/taglib-sharp/pull/240 where this change was introduced in taglib-sharp v2.3
-                    custom.SetField("TRACKNUMBER", Convert.ToUInt32(TrackNumber));
+                    if (TrackNumber is > 0)
+                        custom.SetField("TRACKNUMBER", Convert.ToUInt32(TrackNumber.Value));
 
                     // Set Date fields
                     var releaseDateString = ReleaseDate?.ToString("yyyy-MM-dd") ?? "";
@@ -244,10 +259,12 @@ namespace FluentDL.Helpers
                     }
 
                     // UPC tag
-                    custom.SetField("UPC", Upc);
-                    custom.SetField("URL", Url);
+                    if (Upc != null)
+                        custom.SetField("UPC", Upc);
+                    if (Url != null)
+                        custom.SetField("URL", Url);
                 }
-                else if (Path.GetExtension(tfile.Name) == ".mp3")
+                else if (ext == ".mp3")
                 {
                     var custom = (TagLib.Id3v2.Tag)tfile.GetTag(TagTypes.Id3v2, true);
 
@@ -261,36 +278,56 @@ namespace FluentDL.Helpers
                         custom.SetTextFrame("TDRL", releaseDateString);
                     }
 
-                    custom.SetNumberFrame("TRCK", Convert.ToUInt32(TrackNumber), tfile.Tag.TrackCount);
+                    if (TrackNumber is > 0)
+                        custom.SetNumberFrame("TRCK", Convert.ToUInt32(TrackNumber.Value), tfile.Tag.TrackCount);
 
                     // SRC URL
-                    custom.SetTextFrame("WOAS", Url);
+                    if (Url != null)
+                        custom.SetTextFrame("WOAS", Url);
+                }
+                else if (ext is ".m4a" or ".mp4")
+                {
+                    tfile.Tag.Year = Convert.ToUInt32(ReleaseDate?.Year ?? 0);
+                    if (Url != null)
+                    {
+                        var apple = (TagLib.Mpeg4.AppleTag)tfile.GetTag(TagTypes.Apple, true);
+                        apple.SetDashBox("com.apple.iTunes", "URL", Url);
+                    }
                 }
                 else
                 {
                     tfile.Tag.Year = Convert.ToUInt32(ReleaseDate?.Year ?? 0);
                 }
 
+                // Cover art load/download is isolated so network or 404 failures never drop text tags.
                 byte[]? albumArt = null;
                 if (!string.IsNullOrWhiteSpace(AlbumArtPath))
                 {
-                    if (System.IO.File.Exists(AlbumArtPath)) // Local
+                    try
                     {
-                        albumArt = await System.IO.File.ReadAllBytesAsync(AlbumArtPath); // Covert image to byte array
+                        if (System.IO.File.Exists(AlbumArtPath))
+                        {
+                            albumArt = await System.IO.File.ReadAllBytesAsync(AlbumArtPath);
+                        }
+                        else
+                        {
+                            albumArt = await WebDownloads.TryGetCoverBytesAsync(AlbumArtPath);
+                        }
                     }
-                    else
+                    catch (Exception coverEx)
                     {
-                        albumArt = await WebDownloads.GetBytesAsync(AlbumArtPath); // Download image
+                        Debug.WriteLine("Cover art load skipped: " + coverEx.Message);
                     }
                 }
 
-                if (albumArt != null) // Save cover art if it exists
+                if (albumArt != null && albumArt.Length > 0) // Save cover art if it exists
                 {
-                    if (Path.GetExtension(tfile.Name) == ".ogg")
+                    var mimeType = IsPng(albumArt) ? System.Net.Mime.MediaTypeNames.Image.Png : System.Net.Mime.MediaTypeNames.Image.Jpeg;
+                    if (ext is ".ogg" or ".opus")
                     {
-                        var custom = (TagLib.Ogg.XiphComment)tfile.GetTag(TagLib.TagTypes.Xiph);
+                        var custom = (TagLib.Ogg.XiphComment)tfile.GetTag(TagLib.TagTypes.Xiph, true);
 
-                        TagLib.Flac.Picture pic = new TagLib.Flac.Picture(new Picture(albumArt)) { MimeType = System.Net.Mime.MediaTypeNames.Image.Jpeg, Type = PictureType.FrontCover };
+                        TagLib.Flac.Picture pic = new TagLib.Flac.Picture(new Picture(albumArt)) { MimeType = mimeType, Type = PictureType.FrontCover };
                         TagLib.ByteVector picData = pic.Render();
 
 
@@ -298,8 +335,8 @@ namespace FluentDL.Helpers
                     }
                     else
                     {
-                        TagLib.Id3v2.AttachmentFrame pic = new TagLib.Id3v2.AttachmentFrame { TextEncoding = StringType.Latin1, MimeType = System.Net.Mime.MediaTypeNames.Image.Jpeg, Type = PictureType.FrontCover, Data = albumArt };
-                        // Save cover art to FLAC file.
+                        TagLib.Id3v2.AttachmentFrame pic = new TagLib.Id3v2.AttachmentFrame { TextEncoding = StringType.Latin1, MimeType = mimeType, Type = PictureType.FrontCover, Data = albumArt };
+                        // Save cover art to FLAC/MP3/M4A file.
                         tfile.Tag.Pictures = new IPicture[] { pic };
                     }
                 }
@@ -312,6 +349,92 @@ namespace FluentDL.Helpers
                 Debug.WriteLine("FAILED TO SAVE METADATA: " + e.Message);
             }
         }
+
+        /// <summary>Reads only the embedded ISRC audio tag, without falling back to filename parsing.</summary>
+        public static string? ReadEmbeddedIsrc(string filePath)
+        {
+            if (string.IsNullOrWhiteSpace(filePath) || !System.IO.File.Exists(filePath))
+                return null;
+
+            try
+            {
+                using var tfile = TagLib.File.Create(filePath);
+                tfile.Mode = TagLib.File.AccessMode.Closed;
+                return string.IsNullOrWhiteSpace(tfile.Tag.ISRC) ? null : tfile.Tag.ISRC.Trim();
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Directly patches only the embedded ISRC and/or provenance URL tag without re-saving unrelated fields
+        /// (preserving exact release date formatting, embedded pictures, and never scraping ISRC from filenames).
+        /// </summary>
+        public static Task PatchTagsDirectAsync(string filePath, string? isrcToSet, string? urlToSet)
+        {
+            if (string.IsNullOrWhiteSpace(filePath) || !System.IO.File.Exists(filePath))
+                return Task.CompletedTask;
+            if (string.IsNullOrWhiteSpace(isrcToSet) && string.IsNullOrWhiteSpace(urlToSet))
+                return Task.CompletedTask;
+
+            return Task.Run(() =>
+            {
+                using var tfile = TagLib.File.Create(filePath);
+                tfile.Mode = TagLib.File.AccessMode.Write;
+                var changed = false;
+
+                if (!string.IsNullOrWhiteSpace(isrcToSet))
+                {
+                    var normalizedIsrc = isrcToSet.Trim().ToUpperInvariant();
+                    if (!string.Equals(tfile.Tag.ISRC?.Trim(), normalizedIsrc, StringComparison.OrdinalIgnoreCase))
+                    {
+                        tfile.Tag.ISRC = normalizedIsrc;
+                        changed = true;
+                    }
+                }
+
+                if (!string.IsNullOrWhiteSpace(urlToSet))
+                {
+                    var normalizedUrl = urlToSet.Trim();
+                    var ext = Path.GetExtension(tfile.Name).ToLowerInvariant();
+                    if (ext is ".flac" or ".ogg" or ".opus")
+                    {
+                        var custom = (TagLib.Ogg.XiphComment)tfile.GetTag(TagLib.TagTypes.Xiph, true);
+                        if (!string.Equals(custom.GetFirstField("URL"), normalizedUrl, StringComparison.OrdinalIgnoreCase))
+                        {
+                            custom.SetField("URL", normalizedUrl);
+                            changed = true;
+                        }
+                    }
+                    else if (ext == ".mp3")
+                    {
+                        var custom = (TagLib.Id3v2.Tag)tfile.GetTag(TagTypes.Id3v2, true);
+                        if (!string.Equals(custom.GetTextAsString("WOAS"), normalizedUrl, StringComparison.OrdinalIgnoreCase))
+                        {
+                            custom.SetTextFrame("WOAS", normalizedUrl);
+                            changed = true;
+                        }
+                    }
+                    else if (ext is ".m4a" or ".mp4")
+                    {
+                        var apple = (TagLib.Mpeg4.AppleTag)tfile.GetTag(TagTypes.Apple, true);
+                        if (!string.Equals(apple.GetDashBox("com.apple.iTunes", "URL"), normalizedUrl, StringComparison.OrdinalIgnoreCase))
+                        {
+                            apple.SetDashBox("com.apple.iTunes", "URL", normalizedUrl);
+                            changed = true;
+                        }
+                    }
+                }
+
+                if (changed)
+                    tfile.Save();
+            });
+        }
+
+        private static bool IsPng(byte[] bytes) =>
+            bytes.Length >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47;
 
         private static string? GetISRC(TagLib.File track)
         {

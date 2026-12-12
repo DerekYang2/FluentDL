@@ -5,22 +5,44 @@ using System.Security.Principal;
 namespace FluentDL.Cli.Settings;
 
 /// <summary>
-/// Manages private temporary directories under <c>%LOCALAPPDATA%\FluentDL\CliTemp</c> for per-run download staging
-/// (<c>stage-*</c>) and WinRT settings hive copies (<c>hive-*</c>), including best-effort startup cleanup of stale
-/// directories left behind by killed runs.
+/// Manages private temporary directories under <c>%LOCALAPPDATA%\FluentDL\CliTemp</c> (Windows) or
+/// <c>~/.local/share/FluentDL/CliTemp</c> / <c>~/Library/Application Support/FluentDL/CliTemp</c> (Linux / macOS) for
+/// per-run download staging (<c>stage-*</c>) and WinRT settings hive copies (<c>hive-*</c>), including best-effort
+/// startup cleanup of stale directories left behind by killed runs.
 /// </summary>
-[SupportedOSPlatform("windows")]
 public static class CliTempStorage
 {
     public const string StagePrefix = "stage-";
     public const string HivePrefix = "hive-";
 
+    private const UnixFileMode OwnerOnlyDirectoryMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+
     public static readonly TimeSpan DefaultStaleAge = TimeSpan.FromMinutes(10);
 
-    public static string DefaultRoot => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "FluentDL",
-        "CliTemp");
+    public static string DefaultRoot
+    {
+        get
+        {
+            var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (!string.IsNullOrWhiteSpace(local))
+                return Path.Combine(local, "FluentDL", "CliTemp");
+
+            if (OperatingSystem.IsWindows())
+                return Path.Combine(Path.GetTempPath(), "FluentDL", "CliTemp");
+
+            var user = SanitizePathSegment(Environment.UserName);
+            return Path.Combine(Path.GetTempPath(), $"FluentDL-{user}-CliTemp");
+        }
+    }
+
+    private static string SanitizePathSegment(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return "user";
+
+        var chars = raw.Select(ch => char.IsLetterOrDigit(ch) || ch is '-' or '_' ? ch : '_').ToArray();
+        return new string(chars);
+    }
 
     public static string CreateRunStagingDirectory(string? tempRoot = null) =>
         CreatePrivateSubdirectory(tempRoot, StagePrefix);
@@ -33,11 +55,23 @@ public static class CliTempStorage
         var fullRoot = Path.GetFullPath(tempRoot ?? DefaultRoot);
         EnsurePrivateRoot(fullRoot);
         var dir = Path.Combine(fullRoot, prefix + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(dir);
+        if (OperatingSystem.IsWindows())
+            Directory.CreateDirectory(dir);
+        else
+            Directory.CreateDirectory(dir, OwnerOnlyDirectoryMode);
         return dir;
     }
 
     public static void EnsurePrivateRoot(string root)
+    {
+        if (OperatingSystem.IsWindows())
+            EnsurePrivateRootWindows(root);
+        else
+            EnsurePrivateRootUnix(root);
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static void EnsurePrivateRootWindows(string root)
     {
         try
         {
@@ -70,6 +104,28 @@ public static class CliTempStorage
         {
             Directory.CreateDirectory(root);
         }
+    }
+
+    [UnsupportedOSPlatform("windows")]
+    private static void EnsurePrivateRootUnix(string root)
+    {
+        var normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        var parent = Path.GetDirectoryName(normalized);
+        if (!string.IsNullOrEmpty(parent))
+            Directory.CreateDirectory(parent);
+
+        if (Directory.Exists(normalized) || File.Exists(normalized))
+        {
+            if ((File.GetAttributes(normalized) & FileAttributes.ReparsePoint) != 0)
+                throw new IOException($"Refusing to use symlinked temporary directory '{normalized}'.");
+        }
+        else
+        {
+            Directory.CreateDirectory(normalized, OwnerOnlyDirectoryMode);
+        }
+
+        // Enforce 0700 and fail loudly if the directory is owned by another user (e.g., pre-created in shared /tmp).
+        File.SetUnixFileMode(normalized, OwnerOnlyDirectoryMode);
     }
 
     /// <summary>

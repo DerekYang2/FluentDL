@@ -317,15 +317,16 @@ public sealed class StreamPipelineTests : IDisposable
         Directory.CreateDirectory(bundledDir);
         Directory.CreateDirectory(pathDir);
 
-        var explicitExe = Path.Combine(explicitDir, "yt-dlp.exe");
-        var settingExe = Path.Combine(settingDir, "yt-dlp.exe");
-        var bundledExe = Path.Combine(bundledDir, "yt-dlp.exe");
-        var pathExe = Path.Combine(pathDir, "yt-dlp.exe");
+        var exe = TestPlatform.YtDlpName;
+        var explicitExe = Path.Combine(explicitDir, exe);
+        var settingExe = Path.Combine(settingDir, exe);
+        var bundledExe = Path.Combine(bundledDir, exe);
+        var pathExe = Path.Combine(pathDir, exe);
 
-        File.WriteAllText(explicitExe, "stub");
-        File.WriteAllText(settingExe, "stub");
-        File.WriteAllText(bundledExe, "stub");
-        File.WriteAllText(pathExe, "stub");
+        TestPlatform.WriteStubExecutable(explicitExe);
+        TestPlatform.WriteStubExecutable(settingExe);
+        TestPlatform.WriteStubExecutable(bundledExe);
+        TestPlatform.WriteStubExecutable(pathExe);
 
         // 1. Explicit --ytdlp wins over everything
         Assert.Equal(explicitExe, YtDlpStreamHelper.LocateYtDlpExecutable(explicitExe, settingExe, baseDir, pathDir));
@@ -336,16 +337,22 @@ public sealed class StreamPipelineTests : IDisposable
         // 2. Setting wins when --ytdlp not passed
         Assert.Equal(settingExe, YtDlpStreamHelper.LocateYtDlpExecutable(null, settingExe, baseDir, pathDir));
 
-        // 3. Bundled Assets\yt-dlp\yt-dlp.exe wins when setting is empty/missing
+        // 3. Bundled Assets/yt-dlp/<exe> wins when setting is empty/missing
         Assert.Equal(bundledExe, YtDlpStreamHelper.LocateYtDlpExecutable(null, null, baseDir, pathDir));
 
         // 4. Fully-qualified PATH entry wins when bundled missing
+        var sep = Path.PathSeparator;
         var emptyBase = Path.Combine(_tempDir, "emptybase");
         Directory.CreateDirectory(emptyBase);
-        Assert.Equal(pathExe, YtDlpStreamHelper.LocateYtDlpExecutable(null, null, emptyBase, $".;relative\\bin;\"{pathDir}\""));
+        Assert.Equal(pathExe, YtDlpStreamHelper.LocateYtDlpExecutable(null, null, emptyBase, $".{sep}{Path.Combine("relative", "bin")}{sep}\"{pathDir}\""));
 
         // Relative PATH entries alone are ignored
-        Assert.Null(YtDlpStreamHelper.LocateYtDlpExecutable(null, null, emptyBase, ".;relative\\bin"));
+        Assert.Null(YtDlpStreamHelper.LocateYtDlpExecutable(null, null, emptyBase, $".{sep}{Path.Combine("relative", "bin")}"));
+
+        // 5. A copy beside the CLI wins over PATH when nothing is bundled
+        var besideExe = Path.Combine(emptyBase, exe);
+        TestPlatform.WriteStubExecutable(besideExe);
+        Assert.Equal(besideExe, YtDlpStreamHelper.LocateYtDlpExecutable(null, null, emptyBase, pathDir));
     }
 
     [Fact]
@@ -460,14 +467,21 @@ public sealed class StreamPipelineTests : IDisposable
         Assert.Equal(128, webmMeta.BitrateKbps);
     }
 
+    private static (string FileName, string[] Arguments) LongRunningCommand() =>
+        OperatingSystem.IsWindows()
+            ? ("cmd.exe", ["/c", "ping", "-n", "15", "127.0.0.1"])
+            : ("/bin/sh", ["-c", "sleep 15"]);
+
     [Fact]
     public async Task YtDlpHelper_RunProcessAsync_HandlesTimeoutAndExternalCancellationCleanly()
     {
+        var (fileName, arguments) = LongRunningCommand();
+
         // Internal timeout kills process tree without cancelling caller's CancellationToken.
         using var callerCts = new CancellationTokenSource();
         var timedOut = await YtDlpStreamHelper.RunProcessAsync(
-            "cmd.exe",
-            ["/c", "ping", "-n", "15", "127.0.0.1"],
+            fileName,
+            arguments,
             timeout: TimeSpan.FromMilliseconds(250),
             ct: callerCts.Token);
 
@@ -478,8 +492,8 @@ public sealed class StreamPipelineTests : IDisposable
         using var cancelCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             YtDlpStreamHelper.RunProcessAsync(
-                "cmd.exe",
-                ["/c", "ping", "-n", "15", "127.0.0.1"],
+                fileName,
+                arguments,
                 timeout: TimeSpan.FromSeconds(30),
                 ct: cancelCts.Token));
     }
@@ -1150,6 +1164,7 @@ public sealed class StreamPipelineTests : IDisposable
         Assert.Contains(dlOptions, o => o.GetProperty("key").GetString() == "quality" && o.GetProperty("type").GetString() == "select");
         Assert.Contains(dlOptions, o => o.GetProperty("key").GetString() == "out" && o.GetProperty("type").GetString() == "folder");
         Assert.Contains(dlOptions, o => o.GetProperty("key").GetString() == "strictIsrc" && o.GetProperty("type").GetString() == "boolean");
+        Assert.Contains(dlOptions, o => o.GetProperty("key").GetString() == "dryRun" && o.GetProperty("type").GetString() == "boolean");
 
         // Stream providers present and valid
         var streamProviders = root.GetProperty("streamProviders").EnumerateArray().ToList();
@@ -1205,8 +1220,7 @@ public sealed class StreamPipelineTests : IDisposable
     [Fact]
     public async Task EndToEnd_StreamMissAndUpdateYtdlpMissing_EmitPureUtf8NoBomJson()
     {
-        var cliExe = Path.Combine(AppContext.BaseDirectory, "fluentdl-cli.exe");
-        Assert.True(File.Exists(cliExe), $"Expected fluentdl-cli.exe at '{cliExe}'.");
+        var cliExe = TestPlatform.ResolveCliExecutable();
 
         var emptySettings = Path.Combine(_tempDir, "EmptySettings.json");
         await File.WriteAllTextAsync(emptySettings, "{}");
@@ -1347,15 +1361,36 @@ public sealed class StreamPipelineTests : IDisposable
         Directory.CreateDirectory(stagingDir);
 
         var outFile = Path.Combine(stagingDir, "stream.webm");
-        var stubCmd = Path.Combine(_tempDir, "yt-dlp-exit101.cmd");
-        await File.WriteAllTextAsync(
-            stubCmd,
-            $"""
-            @echo off
-            <nul set /p "=1234567890123456"> "{outFile}"
-            echo opus	dQw4w9WgXcQ	{outFile}
-            exit /b 101
-            """);
+        string stubCmd;
+        string emptyStubCmd;
+        if (OperatingSystem.IsWindows())
+        {
+            stubCmd = Path.Combine(_tempDir, "yt-dlp-exit101.cmd");
+            await File.WriteAllTextAsync(
+                stubCmd,
+                $"""
+                @echo off
+                <nul set /p "=1234567890123456"> "{outFile}"
+                echo opus	dQw4w9WgXcQ	{outFile}
+                exit /b 101
+                """);
+            emptyStubCmd = Path.Combine(_tempDir, "yt-dlp-exit101-empty.cmd");
+            await File.WriteAllTextAsync(emptyStubCmd, "@echo off\r\nexit /b 101\r\n");
+        }
+        else
+        {
+            stubCmd = Path.Combine(_tempDir, "yt-dlp-exit101.sh");
+            TestPlatform.WriteUnixScript(
+                stubCmd,
+                $"""
+                printf '1234567890123456' > '{outFile}'
+                printf 'opus\tdQw4w9WgXcQ\t%s\n' '{outFile}'
+                exit 101
+
+                """);
+            emptyStubCmd = Path.Combine(_tempDir, "yt-dlp-exit101-empty.sh");
+            TestPlatform.WriteUnixScript(emptyStubCmd, "exit 101\n");
+        }
 
         using var stderr = new StringWriter();
         var helper = new YtDlpStreamHelper(stubCmd, ffmpegDirectory: null, stderr);
@@ -1377,8 +1412,6 @@ public sealed class StreamPipelineTests : IDisposable
         Assert.Equal("dQw4w9WgXcQ", result.VideoId);
 
         // Exit 101 with NO after_move output must return null
-        var emptyStubCmd = Path.Combine(_tempDir, "yt-dlp-exit101-empty.cmd");
-        await File.WriteAllTextAsync(emptyStubCmd, "@echo off\r\nexit /b 101\r\n");
         var emptyHelper = new YtDlpStreamHelper(emptyStubCmd, ffmpegDirectory: null, stderr);
         var emptyResult = await emptyHelper.DownloadToStagingAsync(req, stagingDir, CancellationToken.None);
         Assert.Null(emptyResult);
@@ -1679,7 +1712,7 @@ public sealed class StreamPipelineTests : IDisposable
         Assert.Equal("WAV", AudioMetadataReader.NormalizeCodec(".wav", null, "PCM Audio"));
     }
 
-    [Fact]
+    [WindowsFact]
     public async Task YtDlpHelper_IsPathInsideDirectory_RejectsReparsePointJunctions()
     {
         var stagingDir = Path.Combine(_tempDir, "stage-reparse");
@@ -1711,14 +1744,43 @@ public sealed class StreamPipelineTests : IDisposable
         Assert.True(YtDlpStreamHelper.IsPathInsideDirectory(legitimateFile, stagingDir));
     }
 
+    [UnixFact]
+    public async Task YtDlpHelper_IsPathInsideDirectory_RejectsSymlinksOnUnix()
+    {
+        var stagingDir = Path.Combine(_tempDir, "stage-symlink");
+        var outsideDir = Path.Combine(_tempDir, "outside-secret-unix");
+        Directory.CreateDirectory(stagingDir);
+        Directory.CreateDirectory(outsideDir);
+
+        var outsideFile = Path.Combine(outsideDir, "secret.flac");
+        await File.WriteAllBytesAsync(outsideFile, BuildMinimalFlacBytes());
+
+        var linkedDir = Path.Combine(stagingDir, "linked");
+        Directory.CreateSymbolicLink(linkedDir, outsideDir);
+        var linkedFile = Path.Combine(stagingDir, "linked-file.flac");
+        File.CreateSymbolicLink(linkedFile, outsideFile);
+
+        Assert.True(File.Exists(Path.Combine(linkedDir, "secret.flac")));
+        Assert.False(YtDlpStreamHelper.IsPathInsideDirectory(Path.Combine(linkedDir, "secret.flac"), stagingDir));
+        Assert.False(YtDlpStreamHelper.IsPathInsideDirectory(linkedDir, stagingDir));
+        Assert.False(YtDlpStreamHelper.IsPathInsideDirectory(linkedFile, stagingDir));
+
+        var legitimateFile = Path.Combine(stagingDir, "ok.flac");
+        await File.WriteAllBytesAsync(legitimateFile, BuildMinimalFlacBytes());
+        Assert.True(YtDlpStreamHelper.IsPathInsideDirectory(legitimateFile, stagingDir));
+    }
+
     [Fact]
     public async Task YtDlpHelper_RunProcessAsync_BoundedPostExitDrainDoesNotTurnNormalExitIntoTimeout()
     {
         // Parent echoes output and exits 0 while a spawned background child inherits stdout/stderr handles.
+        var (fileName, arguments) = OperatingSystem.IsWindows()
+            ? ("cmd.exe", new[] { "/c", "echo captured-line & start /b cmd /c ping -n 6 127.0.0.1 >nul" })
+            : ("/bin/sh", new[] { "-c", "echo captured-line; sleep 6 &" });
         var sw = Stopwatch.StartNew();
         var run = await YtDlpStreamHelper.RunProcessAsync(
-            "cmd.exe",
-            ["/c", "echo captured-line & start /b cmd /c ping -n 6 127.0.0.1 >nul"],
+            fileName,
+            arguments,
             timeout: TimeSpan.FromSeconds(15),
             ct: CancellationToken.None,
             drainTimeout: TimeSpan.FromMilliseconds(350));
@@ -1733,8 +1795,7 @@ public sealed class StreamPipelineTests : IDisposable
     [Fact]
     public async Task EndToEnd_StreamZeroSourcesConnectedExits1_AndUpdateYtdlpHandlesErrorsAndAlreadyLatest()
     {
-        var cliExe = Path.Combine(AppContext.BaseDirectory, "fluentdl-cli.exe");
-        Assert.True(File.Exists(cliExe), $"Expected fluentdl-cli.exe at '{cliExe}'.");
+        var cliExe = TestPlatform.ResolveCliExecutable();
 
         var emptySettings = Path.Combine(_tempDir, "EmptySettings-e2e.json");
         await File.WriteAllTextAsync(emptySettings, "{}");
@@ -1781,19 +1842,10 @@ public sealed class StreamPipelineTests : IDisposable
         }
 
         // 3. update-ytdlp when yt-dlp reports "is up to date" -> exit 0, updated=false, alreadyLatest=true, error=null
-        var upToDateCmd = Path.Combine(_tempDir, "yt-dlp-uptodate.cmd");
-        await File.WriteAllTextAsync(
-            upToDateCmd,
-            """
-            @echo off
-            set "ARGS=%*"
-            echo %ARGS% | findstr /C:"--ignore-config" >nul || exit /b 91
-            echo %ARGS% | findstr /C:"--no-plugin-dirs" >nul || exit /b 92
-            echo %ARGS% | findstr /C:"--version" >nul && (echo 2026.03.17& exit /b 0)
-            echo Current version: stable@2026.03.17 from yt-dlp/yt-dlp
-            echo yt-dlp is up to date (stable@2026.03.17)
-            exit /b 0
-            """);
+        var upToDateCmd = WriteYtDlpStub(
+            "yt-dlp-uptodate",
+            "2026.03.17",
+            ["Current version: stable@2026.03.17 from yt-dlp/yt-dlp", "yt-dlp is up to date (stable@2026.03.17)"]);
 
         var upToDateRun = await RunExeAsync(
             cliExe,
@@ -1811,18 +1863,7 @@ public sealed class StreamPipelineTests : IDisposable
         }
 
         // 4. update-ytdlp when yt-dlp actually updates -> exit 0, updated=true, alreadyLatest=false, error=null
-        var updatedCmd = Path.Combine(_tempDir, "yt-dlp-updated.cmd");
-        await File.WriteAllTextAsync(
-            updatedCmd,
-            """
-            @echo off
-            set "ARGS=%*"
-            echo %ARGS% | findstr /C:"--ignore-config" >nul || exit /b 91
-            echo %ARGS% | findstr /C:"--no-plugin-dirs" >nul || exit /b 92
-            echo %ARGS% | findstr /C:"--version" >nul && (echo 2026.04.01& exit /b 0)
-            echo Updated yt-dlp to stable@2026.04.01
-            exit /b 0
-            """);
+        var updatedCmd = WriteYtDlpStub("yt-dlp-updated", "2026.04.01", ["Updated yt-dlp to stable@2026.04.01"]);
 
         var updatedRun = await RunExeAsync(
             cliExe,
@@ -1840,6 +1881,44 @@ public sealed class StreamPipelineTests : IDisposable
         }
     }
 
+    // A fake yt-dlp that requires --ignore-config and --no-plugin-dirs, prints the version for --version and the
+    // given lines for -U. A .cmd file on Windows and an executable shell script on Linux and macOS.
+    private string WriteYtDlpStub(string name, string version, string[] updateLines)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            var cmd = Path.Combine(_tempDir, name + ".cmd");
+            File.WriteAllText(
+                cmd,
+                string.Join("\r\n",
+                [
+                    "@echo off",
+                    "set \"ARGS=%*\"",
+                    "echo %ARGS% | findstr /C:\"--ignore-config\" >nul || exit /b 91",
+                    "echo %ARGS% | findstr /C:\"--no-plugin-dirs\" >nul || exit /b 92",
+                    $"echo %ARGS% | findstr /C:\"--version\" >nul && (echo {version}& exit /b 0)",
+                    .. updateLines.Select(l => "echo " + l),
+                    "exit /b 0",
+                    "",
+                ]));
+            return cmd;
+        }
+
+        var script = Path.Combine(_tempDir, name + ".sh");
+        TestPlatform.WriteUnixScript(
+            script,
+            string.Join("\n",
+            [
+                "case \" $* \" in *' --ignore-config '*) ;; *) exit 91 ;; esac",
+                "case \" $* \" in *' --no-plugin-dirs '*) ;; *) exit 92 ;; esac",
+                $"case \" $* \" in *' --version '*) echo '{version}'; exit 0 ;; esac",
+                .. updateLines.Select(l => $"echo '{l}'"),
+                "exit 0",
+                "",
+            ]));
+        return script;
+    }
+
     private static async Task<(int ExitCode, byte[] StdoutBytes, byte[] StderrBytes)> RunExeAsync(
         string exePath,
         string[] args,
@@ -1855,6 +1934,10 @@ public sealed class StreamPipelineTests : IDisposable
         };
         foreach (var arg in args)
             startInfo.ArgumentList.Add(arg);
+
+        // Keep any developer FLUENTDL_* environment variables out of child test runs.
+        foreach (var name in startInfo.Environment.Keys.Where(k => k.StartsWith("FLUENTDL_", StringComparison.OrdinalIgnoreCase)).ToList())
+            startInfo.Environment.Remove(name);
 
         using var proc = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start fluentdl-cli.exe.");
         if (stdinText is not null)

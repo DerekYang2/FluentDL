@@ -161,7 +161,7 @@ internal class FFmpegRunner : IAudioConverter
     {
         await FFMpegArguments.FromFileInput(inputPath)
             .OutputToFile(outputPath, true, options => options
-                .WithCustomArgument("-c:a flac -map 0:a:0"))
+                .WithCustomArgument("-c:a flac -sample_fmt s16 -map 0:a:0"))
             .ProcessAsynchronously();
         // Delete the original
         if (File.Exists(inputPath))
