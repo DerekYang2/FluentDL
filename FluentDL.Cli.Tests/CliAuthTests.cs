@@ -67,6 +67,7 @@ public sealed class CliAuthTests : IDisposable
     [InlineData(new[] { "auth", "login", "deezer" }, "Unsupported auth provider")]
     [InlineData(new[] { "auth", "login", "tidal", "--settings", "--no-browser" }, "requires a value")]
     [InlineData(new[] { "auth", "login", "tidal", "--settings", "--settings", "x.json" }, "requires a value")]
+    [InlineData(new[] { "auth", "login", "spotify", "--settings", "--settings=x.json" }, "requires a value")]
     [InlineData(new[] { "auth", "logout" }, "Missing provider")]
     [InlineData(new[] { "auth", "logout", "qobuz" }, "Unsupported auth provider")]
     [InlineData(new[] { "auth", "status", "extra" }, "Unexpected argument")]
@@ -93,6 +94,10 @@ public sealed class CliAuthTests : IDisposable
         var badProv = CliArguments.Parse(["auth", "login", "https://tidal.com/android/login/auth?code=SECRET_CODE_789"]);
         Assert.False(badProv.IsSuccess);
         Assert.DoesNotContain("SECRET_CODE_789", badProv.Error);
+
+        var badSub = CliArguments.Parse(["auth", "https://tidal.com/android/login/auth?code=SECRET_CODE_999"]);
+        Assert.False(badSub.IsSuccess);
+        Assert.DoesNotContain("SECRET_CODE_999", badSub.Error);
     }
 
     [Fact]
@@ -346,6 +351,39 @@ public sealed class CliAuthTests : IDisposable
             using var doc = JsonDocument.Parse(stdout.ToString());
             Assert.True(doc.RootElement.GetProperty("ok").GetBoolean());
             Assert.Equal("user-42", doc.RootElement.GetProperty("userId").GetString());
+            // Verify rotated refresh token was persisted on disk.
+            var refreshedBlob = CliSettingsService.DecodeSetting<string>(CliSettingsService.ReadJsonFile(settingsPath)[SettingKeys.SpotifyUserSession]);
+            var refreshedSession = JsonSerializer.Deserialize<SpotifyUserSessionStore.Session>(SecretStorage.Unprotect(refreshedBlob!, entropy));
+            Assert.Equal("rotated-refresh-token", refreshedSession!.RefreshToken);
+        }
+
+        // 2b. If refresh rotates the token and profile verification fails transiently, the rotated token is still saved.
+        using (var stdout = new StringWriter())
+        using (var stderr = new StringWriter())
+        {
+            var exit = await CliAuthCommands.RunAsync(
+                CliArguments.Parse(["auth", "login", "spotify", "--no-browser", "--settings", settingsPath]).Options!,
+                stdout,
+                stderr,
+                getEnvironmentVariable: Env(),
+                configureSpotifySource: spotify =>
+                {
+                    spotify.CheckCatalogCredentialsAsync = () => Task.FromResult(false);
+                    spotify.RefreshUserTokenAsync = (_, _, _, _) => Task.FromResult(new AuthorizationCodeRefreshResponse
+                    {
+                        AccessToken = "fresh-access-token-2",
+                        RefreshToken = "rotated-before-profile-failure",
+                        ExpiresIn = 3600,
+                        Scope = string.Join(' ', SpotifyUserAuthorization.PlaylistScopes),
+                        TokenType = "Bearer",
+                    });
+                    spotify.VerifyUserAccountAsync = (_, _) => throw new HttpRequestException("transient profile 503");
+                });
+
+            Assert.Equal(1, exit);
+            var survivedBlob = CliSettingsService.DecodeSetting<string>(CliSettingsService.ReadJsonFile(settingsPath)[SettingKeys.SpotifyUserSession]);
+            var survivedSession = JsonSerializer.Deserialize<SpotifyUserSessionStore.Session>(SecretStorage.Unprotect(survivedBlob!, entropy));
+            Assert.Equal("rotated-before-profile-failure", survivedSession!.RefreshToken);
         }
 
         // 3. auth logout spotify removes spotify_user_session while preserving deezer_arl and client credentials.

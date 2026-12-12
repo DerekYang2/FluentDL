@@ -174,7 +174,7 @@ public static class CliArguments
         Options for download:
           <url>... | --url    One or more Spotify, TIDAL, Qobuz, Deezer, or YouTube track, album, or playlist URLs.
           --title <t>         Download a single track by title (optionally with --artist, --album, --duration-ms).
-          --artist <a>        Artist name (or comma-separated artists) for --title/--isrc downloads.
+          --artist <a>        Artist name (or comma-separated artists; recommended with --title, required by TIDAL/Deezer).
           --album <al>        Optional album name for --title/--isrc downloads.
           --isrc <isrc>       Download a single track by ISRC (with or without --title).
           --duration-ms <ms>  Optional duration in milliseconds for --title/--isrc downloads.
@@ -341,19 +341,13 @@ public static class CliArguments
         }
         else
         {
-            return new CliParseResult(null, $"Unknown auth subcommand '{sub}'. Use 'auth login', 'auth logout', or 'auth status'.");
+            return new CliParseResult(null, "Unknown auth subcommand. Use 'auth login', 'auth logout', or 'auth status'.");
         }
 
         var rest = args[1..];
         string? settingsPath = null;
         var noBrowser = false;
         var positionals = new List<string>();
-
-        static bool IsKnownAuthFlag(string candidate) =>
-            string.Equals(candidate, "-h", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(candidate, "--help", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(candidate, "--settings", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(candidate, "--no-browser", StringComparison.OrdinalIgnoreCase);
 
         for (var i = 0; i < rest.Length; i++)
         {
@@ -365,12 +359,10 @@ public static class CliArguments
 
             if (string.Equals(token, "--settings", StringComparison.OrdinalIgnoreCase)
                 && i + 1 < rest.Length
-                && IsKnownAuthFlag(rest[i + 1]))
+                && (string.Equals(rest[i + 1], "-h", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(rest[i + 1], "--help", StringComparison.OrdinalIgnoreCase)))
             {
-                if (string.Equals(rest[i + 1], "-h", StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(rest[i + 1], "--help", StringComparison.OrdinalIgnoreCase))
-                    return Success(CliCommandKind.Help);
-                return new CliParseResult(null, "Option '--settings' requires a value.");
+                return Success(CliCommandKind.Help);
             }
 
             if (TryReadValueOption(rest, ref i, "--settings", out var rawSettings, out var error))
@@ -1368,6 +1360,23 @@ public static class CliArguments
         return (list, null);
     }
 
+    private static readonly HashSet<string> KnownOptionFlags = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "-h", "--help", "--",
+        "--sources", "--quality", "--allow-lossy", "--out", "--settings",
+        "--remove-done", "--strict-isrc", "--include-owned", "--dry-run", "--tag-from-input",
+        "--input", "--url", "--title", "--artist", "--album", "--isrc", "--duration-ms",
+        "--prefer-ytdlp", "--ytdlp", "--source", "--id", "--name", "--jsonl",
+        "--query", "--limit", "--stdin", "--no-browser",
+    };
+
+    private static bool IsKnownOptionToken(string token)
+    {
+        var eq = token.IndexOf('=');
+        var name = eq > 0 ? token[..eq] : token;
+        return KnownOptionFlags.Contains(name);
+    }
+
     private static bool TryReadValueOption(string[] args, ref int index, string optionName, out string? value, out string? error)
     {
         value = null;
@@ -1376,7 +1385,7 @@ public static class CliArguments
 
         if (string.Equals(token, optionName, StringComparison.OrdinalIgnoreCase))
         {
-            if (index + 1 >= args.Length)
+            if (index + 1 >= args.Length || IsKnownOptionToken(args[index + 1]))
             {
                 error = $"Option '{optionName}' requires a value.";
                 return true;

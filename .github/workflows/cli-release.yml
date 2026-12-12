@@ -124,6 +124,9 @@ jobs:
           if [[ -z "$FLUENTDL_TIDAL_CLIENT_ID" || -z "$FLUENTDL_TIDAL_CLIENT_SECRET" ]]; then
             echo "::warning::The TIDAL_CLIENT_ID and TIDAL_CLIENT_SECRET repository secrets are missing, so TIDAL needs the user's own client ID and secret."
           fi
+          if [[ -z "$FLUENTDL_TIDAL_DOWNLOAD_CLIENT_ID" && -z "$FLUENTDL_TIDAL_DOWNLOAD_CONFIG_URL" ]]; then
+            echo "::warning::Both TIDAL_DOWNLOAD_CLIENT_ID and TIDAL_DOWNLOAD_CONFIG_URL are missing, so 'auth login tidal' will not work in this build."
+          fi
           dotnet publish FluentDL.Cli/FluentDL.Cli.csproj -c Release \
             -f "$FRAMEWORK" -r "$RID" --self-contained true \
             -p:Version="$VERSION" -o "$RUNNER_TEMP/publish/$NAME"
@@ -275,7 +278,15 @@ jobs:
               exit 1
             fi
             gh release upload "$TAG" "${assets[@]}" --clobber
-            gh release edit "$TAG" --notes-file "$notes"
+            if tag_commit=$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha 2>/dev/null); then
+              if [[ "$tag_commit" != "$GITHUB_SHA" ]]; then
+                echo "::error::Tag $TAG already points to $tag_commit, which differs from this build ($GITHUB_SHA)."
+                exit 1
+              fi
+              gh release edit "$TAG" --notes-file "$notes"
+            else
+              gh release edit "$TAG" --notes-file "$notes" --target "$GITHUB_SHA"
+            fi
           else
             gh release create "$TAG" "${assets[@]}" --draft --latest=false --title "fluentdl-cli $VERSION" --notes-file "$notes" --target "$GITHUB_SHA"
           fi

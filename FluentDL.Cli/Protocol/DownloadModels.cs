@@ -63,6 +63,13 @@ public sealed record DownloadTrackItem
     public string? Note { get; init; }
     public bool Owned { get; init; }
     public long? LocalTrackId { get; init; }
+
+    /// <summary>
+    /// Internal runtime marker set only for direct CLI URL arguments (never deserialized from JSON stdin or --input)
+    /// so explicit YouTube URL downloads do not alter the lossless gate for stdin/plugin batches.
+    /// </summary>
+    [JsonIgnore]
+    public bool IsDirectCliUrl { get; init; }
 }
 
 /// <summary>Single-line JSONL progress event written to stdout.</summary>

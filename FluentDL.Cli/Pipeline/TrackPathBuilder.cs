@@ -127,32 +127,14 @@ public static class TrackPathBuilder
 
         if (cleaned.Length > MaxFileNameLength)
         {
-            // Preserve a trailing " [ISRC]" suffix when truncating very long track titles so distinct recordings
-            // sharing a long prefix do not collide on disk.
-            string? preservedSuffix = null;
-            var bracketOpen = cleaned.LastIndexOf(" [", StringComparison.Ordinal);
-            if (bracketOpen > 0 && cleaned.EndsWith(']'))
-            {
-                var suffix = cleaned[bracketOpen..];
-                var inner = suffix[2..^1];
-                if (inner.Length is >= 8 and <= 20 && inner.All(char.IsAsciiLetterOrDigit))
-                    preservedSuffix = suffix;
-            }
+            cleaned = TruncateWithPreservedIsrc(cleaned, MaxFileNameLength, useUtf8Bytes: false);
+        }
 
-            if (preservedSuffix is not null && MaxFileNameLength > preservedSuffix.Length + 8)
-            {
-                var cut = MaxFileNameLength - preservedSuffix.Length;
-                if (cut > 0 && char.IsHighSurrogate(cleaned[cut - 1]))
-                    cut--;
-                cleaned = cleaned[..cut].TrimEnd('.', ' ') + preservedSuffix;
-            }
-            else
-            {
-                var cut = MaxFileNameLength;
-                if (cut > 0 && char.IsHighSurrogate(cleaned[cut - 1]))
-                    cut--;
-                cleaned = cleaned[..cut].TrimEnd('.', ' ');
-            }
+        // Enforce a 200-byte UTF-8 filename budget on Unix so multi-byte titles (e.g., CJK) plus extensions and
+        // temporary staging suffixes never exceed Linux's 255-byte NAME_MAX.
+        if (!OperatingSystem.IsWindows() && System.Text.Encoding.UTF8.GetByteCount(cleaned) > 200)
+        {
+            cleaned = TruncateWithPreservedIsrc(cleaned, 200, useUtf8Bytes: true);
         }
 
         if (string.IsNullOrWhiteSpace(cleaned))
@@ -164,6 +146,59 @@ public static class TrackPathBuilder
             cleaned = "_" + cleaned;
 
         return cleaned;
+    }
+
+    internal static string TruncateWithPreservedIsrc(string cleaned, int maxBudget, bool useUtf8Bytes)
+    {
+        // Preserve a trailing " [ISRC]" suffix when truncating very long track titles so distinct recordings
+        // sharing a long prefix do not collide on disk.
+        string? preservedSuffix = null;
+        var bracketOpen = cleaned.LastIndexOf(" [", StringComparison.Ordinal);
+        if (bracketOpen > 0 && cleaned.EndsWith(']'))
+        {
+            var suffix = cleaned[bracketOpen..];
+            var inner = suffix[2..^1];
+            if (inner.Length is >= 8 and <= 20 && inner.All(char.IsAsciiLetterOrDigit))
+                preservedSuffix = suffix;
+        }
+
+        int Measure(string s) => useUtf8Bytes ? System.Text.Encoding.UTF8.GetByteCount(s) : s.Length;
+
+        if (preservedSuffix is not null && maxBudget > Measure(preservedSuffix) + 8)
+        {
+            var prefixBudget = maxBudget - Measure(preservedSuffix);
+            return TruncatePrefix(cleaned[..bracketOpen], prefixBudget, useUtf8Bytes).TrimEnd('.', ' ') + preservedSuffix;
+        }
+
+        return TruncatePrefix(cleaned, maxBudget, useUtf8Bytes).TrimEnd('.', ' ');
+    }
+
+    private static string TruncatePrefix(string text, int budget, bool useUtf8Bytes)
+    {
+        if (!useUtf8Bytes)
+        {
+            if (text.Length <= budget)
+                return text;
+            var cut = budget;
+            if (cut > 0 && char.IsHighSurrogate(text[cut - 1]))
+                cut--;
+            return text[..cut];
+        }
+
+        var used = 0;
+        var lastGoodIndex = 0;
+        for (var i = 0; i < text.Length;)
+        {
+            var runeLen = char.IsHighSurrogate(text[i]) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1]) ? 2 : 1;
+            var runeBytes = System.Text.Encoding.UTF8.GetByteCount(text.AsSpan(i, runeLen));
+            if (used + runeBytes > budget)
+                break;
+            used += runeBytes;
+            i += runeLen;
+            lastGoodIndex = i;
+        }
+
+        return text[..lastGoodIndex];
     }
 
     public static string GetSafeDirectoryPath(string path)
@@ -241,7 +276,8 @@ public static class TrackPathBuilder
 
         try
         {
-            fullPath = Path.GetFullPath(trimmed);
+            var expanded = CliConfigStore.ExpandHome(trimmed);
+            fullPath = Path.GetFullPath(expanded);
             return Path.IsPathRooted(fullPath);
         }
         catch
