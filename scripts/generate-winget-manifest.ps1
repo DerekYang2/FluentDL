@@ -100,21 +100,25 @@ PackageUrl: https://github.com/$Repo
 License: GPL-3.0
 LicenseUrl: https://github.com/$Repo/blob/master/LICENSE
 Copyright: Copyright (c) $owner
-ShortDescription: Command-line tool that matches, searches and downloads tracks and playlists from Qobuz, TIDAL, Deezer and YouTube.
+ShortDescription: Command-line music service and audio tools for catalog search, cross-service track matching, playlist inspection, and audio workflows.
 Description: |-
-  fluentdl-cli is the headless command-line interface for FluentDL. It searches and matches tracks across Qobuz, TIDAL,
-  Deezer, Spotify and YouTube, reads playlists, and downloads lossless or MP3 audio, writing JSON or JSON Lines output
-  for scripts and compatible host apps. Configure sign-ins with 'fluentdl-cli config set' or FLUENTDL_* environment
-  variables.
+  fluentdl-cli is the headless command-line companion for the FluentDL music service and audio tools suite. It searches
+  catalogs, matches tracks by metadata or ISRC across Qobuz, TIDAL, Deezer, Spotify, and YouTube, lists and exports
+  playlists, resolves streams, and saves audio using your own service accounts. Commands emit structured JSON or JSON
+  Lines for scripts, automation, and compatible host apps. Configure accounts with 'fluentdl-cli auth login',
+  'fluentdl-cli config set', or FLUENTDL_* environment variables.
 Moniker: fluentdl-cli
 Tags:
 - audio
+- audio-tools
 - cli
 - deezer
-- downloader
 - flac
 - music
+- playlists
 - qobuz
+- spotify
+- streaming
 - tidal
 ReleaseNotesUrl: https://github.com/$Repo/releases/tag/$tag
 ManifestType: defaultLocale
