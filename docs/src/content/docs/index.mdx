@@ -1,0 +1,144 @@
+---
+title: FluentDL
+description: Documentation for FluentDL, a suite of audio tools for Windows and a cross-platform CLI for Deezer, Qobuz, Spotify, TIDAL and YouTube.
+template: splash
+head:
+  - tag: title
+    content: FluentDL
+hero:
+  tagline: A suite of audio tools for Windows and a cross-platform CLI for matching, downloading and managing audio across Deezer, Qobuz, Spotify, TIDAL and YouTube.
+  actions:
+    - text: Install FluentDL
+      link: /FluentDL/installation/
+      icon: right-arrow
+    - text: FluentDL CLI
+      link: /FluentDL/cli/
+      variant: minimal
+---
+
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+import { ContainerSection } from 'lucode-starlight/components';
+
+<ContainerSection width="lg">
+
+## Get started
+
+<CardGrid>
+	<LinkCard
+		title="Installation"
+		href="/FluentDL/installation/"
+		description="Install FluentDL on Windows from the Microsoft Store or a sideload package, and keep it up to date."
+	/>
+	<LinkCard
+		title="First steps"
+		href="/FluentDL/first-steps/"
+		description="Sign in, choose a download folder, and run your first search, match or download."
+	/>
+</CardGrid>
+
+## Services
+
+<CardGrid>
+	<LinkCard
+		title="Deezer"
+		href="/FluentDL/services/deezer/"
+		description="Sign in with your ARL cookie. Premium downloads 16-bit FLAC."
+	/>
+	<LinkCard
+		title="Qobuz"
+		href="/FluentDL/services/qobuz/"
+		description="Sign in with your ID and token. A subscription downloads FLAC up to 24-bit/192 kHz."
+	/>
+	<LinkCard
+		title="Spotify"
+		href="/FluentDL/services/spotify/"
+		description="Match Spotify tracks to other services, load private playlists, and upload playlists."
+	/>
+	<LinkCard
+		title="TIDAL"
+		href="/FluentDL/services/tidal/"
+		description="Search without setup. Sign in with your TIDAL account for up to 24-bit/192 kHz FLAC."
+	/>
+	<LinkCard
+		title="YouTube"
+		href="/FluentDL/services/youtube/"
+		description="No account needed. Use yt-dlp when YouTube changes break the built-in library."
+	/>
+</CardGrid>
+
+## Using FluentDL
+
+<CardGrid>
+	<LinkCard
+		title="Search"
+		href="/FluentDL/search/"
+		description="Search all five services, paste track, album and playlist links, and preview results."
+	/>
+	<LinkCard
+		title="Local"
+		href="/FluentDL/local-explorer/"
+		description="Edit tags, inspect interactive Spek.NET spectrograms, convert formats, get lyrics and apply ReplayGain."
+	/>
+	<LinkCard
+		title="Queue"
+		href="/FluentDL/queue/"
+		description="Filter rows, match tracks across services with side-by-side rollback, queue albums, download and upload playlists."
+	/>
+	<LinkCard
+		title="Settings"
+		href="/FluentDL/settings/"
+		description="Check Service Access, configure downloads, FFmpeg, yt-dlp, diagnostics and in-app updates."
+	/>
+</CardGrid>
+
+## FluentDL CLI
+
+<CardGrid>
+	<LinkCard
+		title="Overview and installation"
+		href="/FluentDL/cli/"
+		description="Install fluentdl-cli on Windows, macOS and Linux via Homebrew or self-contained release archives."
+	/>
+	<LinkCard
+		title="Sign-in and configuration"
+		href="/FluentDL/cli/configuration/"
+		description="Configure credentials with config set, OAuth auth login, environment variables, or Windows desktop settings."
+	/>
+	<LinkCard
+		title="Commands"
+		href="/FluentDL/cli/commands/"
+		description="Search, match, download tracks, albums and playlists, and inspect playlists from the terminal."
+	/>
+	<LinkCard
+		title="Scripting and AI agents"
+		href="/FluentDL/cli/scripting-and-agents/"
+		description="JSON and JSONL output, batch input files, caveats and the SKILL.md agent guide."
+	/>
+</CardGrid>
+
+## Guides and help
+
+<CardGrid>
+	<LinkCard
+		title="Download folders and file names"
+		href="/FluentDL/download-folders/"
+		description="Sort downloads into folders, name files with wildcards, and save cover art."
+	/>
+	<LinkCard
+		title="ReplayGain"
+		href="/FluentDL/replaygain/"
+		description="Write ReplayGain 2.0 loudness tags so tracks play at the same volume."
+	/>
+	<LinkCard
+		title="Troubleshooting"
+		href="/FluentDL/troubleshooting/"
+		description="Fixes for expired sign-ins, failed downloads, wrong matches and CLI issues."
+	/>
+	<LinkCard
+		title="Building from source"
+		href="/FluentDL/development/"
+		description="Build FluentDL and fluentdl-cli from source, and package releases."
+	/>
+</CardGrid>
+
+</ContainerSection>
