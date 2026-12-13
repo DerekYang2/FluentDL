@@ -223,4 +223,36 @@ public class QueueDisplayBindingTests
         // Assert
         Assert.IsFalse(partsWithVisibility.Any(), "Pages hide the whole badge; hiding only the letter leaves an empty grey box.");
     }
+
+    [TestMethod]
+    public void ConversionComparisonRow_UpdatesEveryEntryBinding_AndUsesCachedArtwork()
+    {
+        var page = ReadMarkup("QueuePage.xaml");
+        var summary = page.Descendants(Xaml + "ListView")
+            .Single(element => (string?)element.Attribute(X + "Name") == "ConversionListView");
+        var comparisonUsage = summary.Descendants(Views + "ConversionComparisonRow").Single();
+        Assert.AreEqual("True", (string?)comparisonUsage.Attribute("CachedArtworkOnly"));
+
+        var row = ReadMarkup("ConversionComparisonRow.xaml");
+        var identities = row.Descendants(Views + "CompactTrackIdentity").ToArray();
+        Assert.AreEqual(2, identities.Length);
+        foreach (var identity in identities)
+        {
+            var cached = ParseXBind((string?)identity.Attribute("CachedArtworkOnly"));
+            Assert.AreEqual("CachedArtworkOnly", cached.Path);
+            Assert.AreEqual("OneWay", cached.Mode);
+        }
+
+        var entryBindings = row.Descendants()
+            .SelectMany(element => element.Attributes())
+            .Where(attribute => attribute.Value.StartsWith("{x:Bind"))
+            .Select(attribute => (attribute, binding: ParseXBind(attribute.Value)))
+            .Where(pair => pair.binding.Path.Contains("Entry"))
+            .ToArray();
+        Assert.IsTrue(entryBindings.Length > 0);
+        foreach (var (attribute, binding) in entryBindings)
+        {
+            Assert.AreEqual("OneWay", binding.Mode, $"{attribute.Name} = {attribute.Value} would keep stale data after recycling.");
+        }
+    }
 }

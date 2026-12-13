@@ -187,8 +187,10 @@ try {
             foreach ($id in @('QueueFilterButton','ConvertDialogOpenButton','DownloadAllButton','ClearButton')) {
                 $button = (Ui @('search',$id,'--json') | ConvertFrom-Json).matches | Select-Object -First 1
                 if (-not $button -or -not $button.name -or $button.isOffscreen) { throw "Missing accessible action $id." }
-                if ($size.Icon -and $button.width -gt 44) { throw "$id still has its label at narrow width." }
-                if (-not $size.Icon -and $button.width -lt 60) { throw "$id did not restore its label at wide width." }
+                $maxCompactWidth = if ($id -eq 'ConvertDialogOpenButton') { 80 } else { 44 }
+                $minWideWidth = if ($id -eq 'ConvertDialogOpenButton') { 95 } else { 60 }
+                if ($size.Icon -and $button.width -gt $maxCompactWidth) { throw "$id still has its label at narrow width." }
+                if (-not $size.Icon -and $button.width -lt $minWideWidth) { throw "$id did not restore its label at wide width." }
             }
             $more = (Ui @('search','QueueMoreActionsButton','--json') | ConvertFrom-Json).matches | Select-Object -First 1
             if (-not $more -or -not $more.name -or $more.isOffscreen) { throw 'Missing accessible action QueueMoreActionsButton.' }

@@ -60,7 +60,7 @@ public sealed partial class QueueArtworkTile : UserControl
         QueueViewModel.ArtworkChanged -= SharedArtwork_Changed;
         observedItem = loaded ? Item : null;
         if (observedItem != null) observedItem.PropertyChanged += Item_PropertyChanged;
-        if (loaded && !UseUrlFallback && Item is not QueueObject && Item?.Source != SourceIds.Local)
+        if (loaded && !UseUrlFallback && Item != null && Item.Source != SourceIds.Local)
             QueueViewModel.ArtworkChanged += SharedArtwork_Changed;
     }
 

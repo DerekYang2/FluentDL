@@ -77,11 +77,19 @@ internal sealed class QueueArtworkLoader
         return Task.WhenAll(workers);
     }
 
+    private void ClearStuckLoadingState(QueueObject row)
+    {
+        if (row.ArtworkState == QueueArtworkState.Loading
+            && (row.LocalBitmapImage == null || ReferenceEquals(row.LocalBitmapImage, placeholder)))
+            row.ArtworkState = QueueArtworkState.Unavailable;
+    }
+
     private void Changed(object? sender, NotifyCollectionChangedEventArgs args)
     {
         if (args.Action == NotifyCollectionChangedAction.Move) return;
         if (args.Action == NotifyCollectionChangedAction.Reset)
         {
+            var cleared = entries.Values.Select(entry => (entry.Url, Rows: entry.Rows.ToArray())).ToArray();
             foreach (var entry in entries.Values)
             {
                 entry.Cancellation.Cancel();
@@ -89,15 +97,29 @@ internal sealed class QueueArtworkLoader
                 entry.Image = null;
             }
             entries.Clear();
+            // Invalidate the shared cache before notifying detached rows so tiles never re-read Loading.
+            foreach (var (url, rows) in cleared)
+            {
+                foreach (var row in rows) ClearStuckLoadingState(row);
+                ArtworkChanged?.Invoke(url);
+            }
         }
         if (args.OldItems != null)
             foreach (QueueObject row in args.OldItems)
-                if (entries.TryGetValue(row.ImageLocation, out var entry) && entry.Rows.Remove(row) && entry.Rows.Count == 0)
+            {
+                if (entries.TryGetValue(row.ImageLocation, out var entry) && entry.Rows.Remove(row))
                 {
-                    entries.Remove(entry.Url);
-                    entry.Cancellation.Cancel();
-                    entry.Image = null;
+                    var removedEntry = entry.Rows.Count == 0;
+                    if (removedEntry)
+                    {
+                        entries.Remove(entry.Url);
+                        entry.Cancellation.Cancel();
+                        entry.Image = null;
+                    }
+                    ClearStuckLoadingState(row);
+                    if (removedEntry) ArtworkChanged?.Invoke(entry.Url);
                 }
+            }
         if (args.NewItems == null || args.Action == NotifyCollectionChangedAction.Move) return;
         foreach (QueueObject row in args.NewItems)
         {

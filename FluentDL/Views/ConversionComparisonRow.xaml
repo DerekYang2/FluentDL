@@ -1,0 +1,159 @@
+<UserControl
+    x:Class="FluentDL.Views.ConversionComparisonRow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:helpers="using:FluentDL.Helpers"
+    xmlns:views="using:FluentDL.Views">
+    <UserControl.Resources>
+        <helpers:DurationConverterShort x:Key="Duration" />
+    </UserControl.Resources>
+    <Grid
+        x:Name="ComparisonGrid"
+        MinHeight="44"
+        Margin="0,6"
+        AutomationProperties.AutomationId="ConversionComparisonRow"
+        AutomationProperties.Name="{x:Bind Entry.Item.Title, Mode=OneWay, FallbackValue=''}"
+        ColumnSpacing="10"
+        RowSpacing="4"
+        SizeChanged="Root_SizeChanged">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition x:Name="BeforeColumn" Width="*" />
+            <ColumnDefinition x:Name="ArrowColumn" Width="Auto" />
+            <ColumnDefinition x:Name="AfterColumn" Width="*" />
+            <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+
+        <!--  Before track  -->
+        <Grid
+            x:Name="BeforePanel"
+            Grid.Row="0"
+            Grid.Column="0"
+            ColumnSpacing="8"
+            Opacity="{x:Bind views:ConversionComparisonRow.BeforeOpacity(Entry.IsRolledBack), Mode=OneWay}"
+            ToolTipService.ToolTip="{x:Bind views:ConversionComparisonRow.TrackTooltip(Entry.BeforeItem), Mode=OneWay}">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock
+                x:Name="StackedFromLabel"
+                Grid.Row="0"
+                Grid.ColumnSpan="2"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Style="{ThemeResource CaptionTextBlockStyle}"
+                Text="Original"
+                Visibility="Collapsed" />
+            <views:CompactTrackIdentity
+                Grid.Row="1"
+                Grid.Column="0"
+                CachedArtworkOnly="{x:Bind CachedArtworkOnly, Mode=OneWay}"
+                Item="{x:Bind Entry.BeforeItem, Mode=OneWay}" />
+            <StackPanel Grid.Row="1" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="2">
+                <StackPanel HorizontalAlignment="Right" Orientation="Horizontal" Spacing="5">
+                    <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="{x:Bind views:ConversionComparisonRow.SourceBrush(Entry.BeforeItem), Mode=OneWay}" />
+                    <TextBlock
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Style="{ThemeResource CaptionTextBlockStyle}"
+                        Text="{x:Bind views:ConversionComparisonRow.SourceLabel(Entry.BeforeItem), Mode=OneWay}" />
+                </StackPanel>
+                <TextBlock
+                    HorizontalAlignment="Right"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{ThemeResource CaptionTextBlockStyle}"
+                    Text="{x:Bind Entry.BeforeItem.Duration, Mode=OneWay, Converter={StaticResource Duration}, FallbackValue=''}" />
+            </StackPanel>
+        </Grid>
+
+        <!--  Direction arrow  -->
+        <FontIcon
+            x:Name="ComparisonArrow"
+            Grid.Row="0"
+            Grid.Column="1"
+            VerticalAlignment="Center"
+            FontSize="14"
+            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+            Glyph="&#xE72A;" />
+
+        <!--  After track  -->
+        <Grid
+            x:Name="AfterPanel"
+            Grid.Row="0"
+            Grid.Column="2"
+            ColumnSpacing="8"
+            Opacity="{x:Bind views:ConversionComparisonRow.AfterOpacity(Entry.IsRolledBack), Mode=OneWay}"
+            ToolTipService.ToolTip="{x:Bind views:ConversionComparisonRow.TrackTooltip(Entry.Item), Mode=OneWay}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <views:CompactTrackIdentity
+                Grid.Column="0"
+                CachedArtworkOnly="{x:Bind CachedArtworkOnly, Mode=OneWay}"
+                Item="{x:Bind Entry.Item, Mode=OneWay}" />
+            <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="2">
+                <StackPanel HorizontalAlignment="Right" Orientation="Horizontal" Spacing="5">
+                    <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="{x:Bind views:ConversionComparisonRow.SourceBrush(Entry.Item), Mode=OneWay}" />
+                    <TextBlock
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Style="{ThemeResource CaptionTextBlockStyle}"
+                        Text="{x:Bind views:ConversionComparisonRow.SourceLabel(Entry.Item), Mode=OneWay}" />
+                </StackPanel>
+                <TextBlock
+                    HorizontalAlignment="Right"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{ThemeResource CaptionTextBlockStyle}"
+                    Text="{x:Bind Entry.Item.Duration, Mode=OneWay, Converter={StaticResource Duration}, FallbackValue=''}" />
+            </StackPanel>
+        </Grid>
+
+        <!--  Rollback / Redo button  -->
+        <Button
+            x:Name="RollbackButton"
+            Grid.Row="0"
+            Grid.Column="3"
+            MinWidth="32"
+            MinHeight="32"
+            Padding="8,4"
+            VerticalAlignment="Center"
+            AutomationProperties.AutomationId="ConversionRollbackButton"
+            AutomationProperties.Name="{x:Bind Entry.RollbackButtonName, Mode=OneWay}"
+            Click="RollbackButton_Click"
+            IsEnabled="{x:Bind views:ConversionComparisonRow.CanClickRollback(Entry.CanRollback, Entry.RollbackState.IsBusy), Mode=OneWay, FallbackValue=False}"
+            Tag="{x:Bind Entry, Mode=OneWay}"
+            ToolTipService.ToolTip="{x:Bind Entry.RollbackToolTip, Mode=OneWay}"
+            Visibility="{x:Bind views:ConversionComparisonRow.RollbackVisibility(Entry.CanRollback), Mode=OneWay}">
+            <FontIcon FontSize="16" Glyph="{x:Bind views:ConversionComparisonRow.RollbackGlyph(Entry.IsRolledBack), Mode=OneWay}" />
+        </Button>
+
+        <!--  Optional status note (restored, merged duplicate, or duration mismatch)  -->
+        <TextBlock
+            Grid.Row="2"
+            Grid.Column="0"
+            Grid.ColumnSpan="4"
+            AutomationProperties.AutomationId="ConversionResultNote"
+            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+            Style="{ThemeResource CaptionTextBlockStyle}"
+            Text="{x:Bind Entry.StatusNote, Mode=OneWay}"
+            TextWrapping="Wrap"
+            Visibility="{x:Bind views:ConversionComparisonRow.NormalNoteVisibility(Entry.StatusNote, Entry.IsCautionNote), Mode=OneWay}" />
+        <TextBlock
+            Grid.Row="2"
+            Grid.Column="0"
+            Grid.ColumnSpan="4"
+            AutomationProperties.AutomationId="ConversionResultCautionNote"
+            Foreground="{ThemeResource SystemFillColorCautionBrush}"
+            Style="{ThemeResource CaptionTextBlockStyle}"
+            Text="{x:Bind Entry.StatusNote, Mode=OneWay}"
+            TextWrapping="Wrap"
+            Visibility="{x:Bind views:ConversionComparisonRow.CautionNoteVisibility(Entry.StatusNote, Entry.IsCautionNote), Mode=OneWay}" />
+    </Grid>
+</UserControl>

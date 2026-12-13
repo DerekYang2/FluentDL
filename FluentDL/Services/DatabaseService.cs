@@ -96,6 +96,9 @@ namespace FluentDL.Services
         internal static Task ReplaceTrackAsync(string? removedHash, string hash, string json) =>
             EnqueueAsync(connection => QueueItemPersistence.ReplaceAsync(connection, removedHash, hash, json));
 
+        internal static Task ApplyQueueBatchAsync(string? removedHash, IReadOnlyList<(string Hash, string Json)> upserts) =>
+            EnqueueAsync(connection => QueueItemPersistence.ApplyBatchAsync(connection, removedHash, upserts));
+
         internal static Task FlushAsync() => Writes.FlushAsync();
         internal static Task FlushOnCloseAsync() => _writes?.FlushAsync() ?? Task.CompletedTask;
 

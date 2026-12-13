@@ -198,6 +198,13 @@ namespace FluentDL.Helpers
             AttachSpringXAnimation(button, icon, 4);
         }
 
+        public static void AttachSpringRightAnimation(SplitButton button, FrameworkElement icon)
+        {
+            var visual = ElementCompositionPreview.GetElementVisual(icon);
+            var springXAnimation = CreateSpringX(visual, 4, 500);
+            button.Click += (_, _) => visual.StartAnimation("Offset", springXAnimation);
+        }
+
         public static void AttachSpringLeftAnimation(AppBarButton button)
         {
             AttachSpringXAnimation(button, -4);

@@ -62,10 +62,13 @@ internal class DurationConverter : IValueConverter
 internal class DurationConverterShort : IValueConverter
 {
     // Converts a duration to H:MM:SS, or M:SS when under an hour
+    internal static string Format(TimeSpan ts) =>
+        ts.Hours > 0 ? $"{ts.Hours}:{ts.Minutes:D2}:{ts.Seconds:D2}" : $"{ts.Minutes}:{ts.Seconds:D2}";
+
     public object Convert(object? value, Type targetType, object parameter, string language)
     {
         if (!DurationParser.TryParse(value, out var ts)) return "";
-        return ts.Hours > 0 ? $"{ts.Hours}:{ts.Minutes:D2}:{ts.Seconds:D2}" : $"{ts.Minutes}:{ts.Seconds:D2}";
+        return Format(ts);
     }
 
     public object ConvertBack(object value, Type targetType, object parameter, string language)
