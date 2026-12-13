@@ -16,7 +16,7 @@ namespace FluentDL.Views;
 // TODO: Update NavigationViewItem titles and icons in ShellPage.xaml.
 public sealed partial class ShellPage : Page
 {
-    internal static Uri HelpUri { get; } = new("https://github.com/DerekYang2/FluentDL/wiki");
+    internal static Uri HelpUri { get; } = new("https://derekyang2.github.io/FluentDL/");
     internal Func<Uri, Task<bool>> OpenHelpAsync { get; set; } = async uri => await Launcher.LaunchUriAsync(uri);
     private bool openingHelp;
     public ShellViewModel ViewModel

@@ -57,7 +57,7 @@ public sealed class ReplayGainRow(
 // saves them, and changing an option discards them so stale gains can't be written.
 public sealed partial class ReplayGainDialog : UserControl
 {
-    private const string WikiLink = "https://github.com/DerekYang2/FluentDL/wiki/ReplayGain";
+    private const string WikiLink = "https://derekyang2.github.io/FluentDL/replaygain/";
 
     private enum State { Ready, Analyzing, Analyzed, Writing }
 
