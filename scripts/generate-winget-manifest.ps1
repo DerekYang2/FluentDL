@@ -3,7 +3,7 @@
 Generates the winget multi-file manifest for fluentdl-cli (DerekYang2.FluentDL.CLI).
 
 .DESCRIPTION
-Writes the version, installer and en-US locale manifests (schema 1.10.0) for the portable win-x64 and win-arm64
+Writes the version, installer and en-US locale manifests (schema 1.28.0) for the portable win-x64 and win-arm64
 ZIPs that the CLI release workflow attaches to the GitHub release. The ZIPs hold fluentdl-cli.exe at their root.
 Validate the output with: winget validate --manifest <OutDir>
 
@@ -42,7 +42,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 $identifier = 'DerekYang2.FluentDL.CLI'
-$manifestVersion = '1.10.0'
+$manifestVersion = '1.28.0'
 $tag = "$TagPrefix$Version"
 $downloadBase = "https://github.com/$Repo/releases/download/$tag"
 $owner = $Repo.Split('/')[0]
@@ -99,6 +99,7 @@ PackageName: FluentDL CLI
 PackageUrl: https://github.com/$Repo
 License: GPL-3.0
 LicenseUrl: https://github.com/$Repo/blob/master/LICENSE
+Copyright: Copyright (c) $owner
 ShortDescription: Command-line tool that matches, searches and downloads tracks and playlists from Qobuz, TIDAL, Deezer and YouTube.
 Description: |-
   fluentdl-cli is the headless command-line interface for FluentDL. It searches and matches tracks across Qobuz, TIDAL,

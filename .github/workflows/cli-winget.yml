@@ -1,0 +1,60 @@
+name: CLI Winget release
+
+# Automatically submits a version-update PR to microsoft/winget-pkgs whenever a cli-v* GitHub release is published
+# (once DerekYang2.FluentDL.CLI is accepted into winget-pkgs and the WINGET_TOKEN secret with public_repo scope is set).
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published CLI release tag, such as cli-v0.1.1
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  winget:
+    name: Submit Winget update PR
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'cli-v')
+    runs-on: windows-latest
+    steps:
+      - id: meta
+        name: Resolve release tag and token availability
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          HAS_TOKEN: ${{ secrets.WINGET_TOKEN != '' }}
+        run: |
+          tag="$RELEASE_TAG"
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            tag="$INPUT_TAG"
+          fi
+          if [[ "$tag" != cli-v* ]]; then
+            echo "::error::Tag '$tag' must start with 'cli-v'."
+            exit 1
+          fi
+          version="${tag#cli-v}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ ]]; then
+            echo "::error::'$version' is not a valid Winget package version."
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "has_token=$HAS_TOKEN" >> "$GITHUB_OUTPUT"
+          if [[ "$HAS_TOKEN" != "true" ]]; then
+            echo "::notice::WINGET_TOKEN repository secret is not set; skipping automatic microsoft/winget-pkgs PR."
+          fi
+
+      - name: Submit update PR to microsoft/winget-pkgs
+        if: steps.meta.outputs.has_token == 'true'
+        uses: vedantmgoyal9/winget-releaser@v2
+        with:
+          identifier: DerekYang2.FluentDL.CLI
+          version: ${{ steps.meta.outputs.version }}
+          installers-regex: '-win-(x64|arm64)\.zip$'
+          release-tag: ${{ steps.meta.outputs.tag }}
+          token: ${{ secrets.WINGET_TOKEN }}
