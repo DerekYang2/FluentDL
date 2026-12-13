@@ -291,7 +291,7 @@ public sealed partial class LocalExplorerPage : Page
         // Initialize preview panel command bar
         var addButton = new AppBarButton { Icon = new SymbolIcon(Symbol.Add), Label = "Add to queue" };
         AutomationProperties.SetAutomationId(addButton, "LocalAddToQueue");
-        addButton.Click += (sender, e) => AddSongToQueue(PreviewPanel.GetSong());
+        addButton.Click += async (sender, e) => await AddSongToQueue(PreviewPanel.GetSong());
 
         var editButton = new AppBarButton { Icon = new SymbolIcon(Symbol.Edit), Label = "Edit" };
         editButton.Click += (sender, e) => OpenMetadataDialog(PreviewPanel.GetSong());
@@ -312,14 +312,14 @@ public sealed partial class LocalExplorerPage : Page
         PreviewPanel.SetAppBarButtons(new List<AppBarButton> { addButton, editButton, openSpekButton, openButton });
     }
 
-    private void AddToQueueShortcutButton_OnClick(object sender, RoutedEventArgs e)
+    private async void AddToQueueShortcutButton_OnClick(object sender, RoutedEventArgs e)
     {
         // Get the button that was clicked
         var button = sender as FrameworkElement;
 
         // Retrieve the item from the tag property
         var song = button?.Tag as SongSearchObject;
-        AddSongToQueue(song);
+        await AddSongToQueue(song);
     }
 
     private void EditButton_OnClick(object sender, RoutedEventArgs e)
@@ -864,7 +864,7 @@ public sealed partial class LocalExplorerPage : Page
         await SpectrogramDialog.OpenSpectrogramDialog(selectedSong, this.XamlRoot);
     }
 
-    private void AddSongToQueue(SongSearchObject? song)
+    private async Task AddSongToQueue(SongSearchObject? song)
     {
         if (song == null)
         {
@@ -872,12 +872,11 @@ public sealed partial class LocalExplorerPage : Page
             return;
         }
 
-        var beforeCount = QueueViewModel.Source.Count;
         try
         {
-            QueueViewModel.Add(song);
+            var added = await QueueViewModel.AddAsync(song);
 
-            if (QueueViewModel.Source.Count == beforeCount) // No change
+            if (added == null) // No change
             {
                 ShowInfoBar(InfoBarSeverity.Warning, StatusMarkup.Format($"<a href='{ApiHelper.GetUrl(song)}'>{song.Title}</a> already in queue"), isMarkup: true);
             }

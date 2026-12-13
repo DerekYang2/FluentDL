@@ -55,6 +55,8 @@ public sealed partial class QueuePage
             && row.ConvertBadgeColor.Color == Windows.UI.Color.FromArgb(255, 255, 0, 0));
         var pinkErrors = QueueViewModel.Source.Count(row => row.ConvertBadgeVisibility == Visibility.Visible
             && row.ConvertBadgeColor.Color == Windows.UI.Color.FromArgb(255, 255, 153, 164));
-        return $"stopCalls={probe.Calls}; stopCancelled={probe.Cancelled}; stopSuccess={successSource.Count}; stopErrors={errorSource.Count}; stopMarkedCancelled={markedCancelled}; stopDarkErrors={darkErrors}; stopPinkErrors={pinkErrors}; stopRunning={QueueViewModel.Source.Count(row => row.IsRunning)}";
+        var stopSuccess = conversionResults.Values.Count(entry => entry.Level == StatusLevel.Success);
+        var stopErrors = conversionResults.Values.Count(entry => entry.Level == StatusLevel.Error);
+        return $"stopCalls={probe.Calls}; stopCancelled={probe.Cancelled}; stopSuccess={stopSuccess}; stopErrors={stopErrors}; stopMarkedCancelled={markedCancelled}; stopDarkErrors={darkErrors}; stopPinkErrors={pinkErrors}; stopRunning={QueueViewModel.Source.Count(row => row.IsRunning)}";
     }
 }

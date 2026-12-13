@@ -811,11 +811,10 @@ public sealed partial class Search : Page
             return;
         }
 
-        var beforeCount = QueueViewModel.Source.Count;
-        QueueViewModel.Add(song); // an album is one row
+        var added = await QueueViewModel.AddAsync(song); // an album is one row
         var label = song is AlbumSearchObject ? "Album" : "Track";
 
-        if (QueueViewModel.Source.Count == beforeCount) // No change
+        if (added == null) // No change
         {
             ShowInfoBar(InfoBarSeverity.Warning, StatusMarkup.Format($"{label} <a href='{ApiHelper.GetUrl(song)}'>{song.Title}</a> already in queue"), isMarkup: true);
         }

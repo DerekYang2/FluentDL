@@ -243,14 +243,31 @@
                             Visibility="Collapsed" />
                     </StackPanel>
                 </Button>
-                <Button
+                <SplitButton
                     x:Name="ConvertDialogOpenButton"
                     MinWidth="32"
                     MinHeight="32"
+                    Padding="11,5,11,6"
                     VerticalAlignment="Center"
                     VerticalContentAlignment="Center"
+                    AutomationProperties.AutomationId="ConvertDialogOpenButton"
+                    AutomationProperties.Name="Convert"
                     Click="ConvertDialogOpenButton_OnClick"
-                    ToolTipService.ToolTip="Convert tracks to other sources">
+                    ToolTipService.ToolTip="Convert tracks to other sources or view last summary">
+                    <SplitButton.Flyout>
+                        <MenuFlyout x:Name="ConvertHistoryFlyout" Placement="Bottom">
+                            <MenuFlyoutItem
+                                x:Name="LastConversionResultsMenuItem"
+                                AutomationProperties.AutomationId="LastConversionResultsMenuItem"
+                                Click="LastConversionResultsMenuItem_Click"
+                                IsEnabled="False"
+                                Text="No recent summary">
+                                <MenuFlyoutItem.Icon>
+                                    <FontIcon Glyph="&#xE81C;" />
+                                </MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                        </MenuFlyout>
+                    </SplitButton.Flyout>
                     <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                         <FontIcon
                             x:Name="ConvertDialogOpenIcon"
@@ -263,7 +280,7 @@
                         </FontIcon>
                         <TextBlock Text="Convert" />
                     </StackPanel>
-                </Button>
+                </SplitButton>
 
                 <Button
                     x:Name="DownloadAllButton"
@@ -875,8 +892,12 @@
         <ContentDialog
             x:Name="ConversionResultsDialog"
             Title="Conversion Summary"
-            CloseButtonText="Close">
-            <StackPanel>
+            CloseButtonText="Close"
+            Closing="ConversionResultsDialog_Closing">
+            <ContentDialog.Resources>
+                <x:Double x:Key="ContentDialogMaxWidth">960</x:Double>
+            </ContentDialog.Resources>
+            <StackPanel x:Name="ConversionResultsContent">
                 <TabView
                     x:Name="ConversionTabView"
                     Margin="0,0,4,0"
@@ -909,7 +930,7 @@
                                             Margin="2,0"
                                             HorizontalAlignment="Right"
                                             Background="{ThemeResource SystemFillColorSuccessBrush}"
-                                            Value="{Binding ElementName=RootPage, Path=ViewModel.SuccessCount, Mode=OneWay}" />
+                                            Value="{Binding ElementName=ConversionTabView, Path=DataContext.ViewModel.SuccessCount, Mode=OneWay}" />
                                     </Grid>
                                 </DataTemplate>
                             </TabViewItem.HeaderTemplate>
@@ -928,7 +949,7 @@
                                             Margin="2,0"
                                             HorizontalAlignment="Right"
                                             Background="{ThemeResource SystemFillColorCautionBrush}"
-                                            Value="{Binding ElementName=RootPage, Path=ViewModel.WarningCount, Mode=OneWay}" />
+                                            Value="{Binding ElementName=ConversionTabView, Path=DataContext.ViewModel.WarningCount, Mode=OneWay}" />
                                     </Grid>
                                 </DataTemplate>
                             </TabViewItem.HeaderTemplate>
@@ -947,7 +968,7 @@
                                             Margin="2,0"
                                             HorizontalAlignment="Right"
                                             Background="{ThemeResource SystemFillColorCriticalBrush}"
-                                            Value="{Binding ElementName=RootPage, Path=ViewModel.ErrorCount, Mode=OneWay}" />
+                                            Value="{Binding ElementName=ConversionTabView, Path=DataContext.ViewModel.ErrorCount, Mode=OneWay}" />
                                     </Grid>
                                 </DataTemplate>
                             </TabViewItem.HeaderTemplate>
@@ -967,6 +988,20 @@
                             Margin="4,0,4,8"
                             IsClosable="False"
                             IsOpen="True" />
+                        <InfoBar
+                            x:Name="ConversionRollbackErrorBar"
+                            Margin="4,0,4,8"
+                            AutomationProperties.AutomationId="ConversionRollbackErrorBar"
+                            IsClosable="True"
+                            IsOpen="False"
+                            Severity="Error" />
+                        <TextBlock
+                            x:Name="ConversionRestoredText"
+                            Margin="8,0,8,6"
+                            AutomationProperties.AutomationId="ConversionRestoredText"
+                            Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                            Style="{ThemeResource CaptionTextBlockStyle}"
+                            Visibility="Collapsed" />
                         <Grid>
                             <ListView
                                 x:Name="ConversionListView"
@@ -979,11 +1014,23 @@
                                 BorderBrush="Transparent"
                                 BorderThickness="0"
                                 CornerRadius="4">
-                                <ListView.ItemTemplate>
-                                    <DataTemplate x:DataType="models:SongSearchObject">
-                                        <views:CompactResultRow Item="{x:Bind}" CachedArtworkOnly="True" />
-                                    </DataTemplate>
-                                </ListView.ItemTemplate>
+                                <ListView.ItemTemplateSelector>
+                                    <views:ConversionResultTemplateSelector>
+                                        <views:ConversionResultTemplateSelector.SingleTemplate>
+                                            <DataTemplate x:DataType="helpers:ConversionResultEntry">
+                                                <views:CompactResultRow Item="{x:Bind Item, Mode=OneWay}" CachedArtworkOnly="True" />
+                                            </DataTemplate>
+                                        </views:ConversionResultTemplateSelector.SingleTemplate>
+                                        <views:ConversionResultTemplateSelector.ComparisonTemplate>
+                                            <DataTemplate x:DataType="helpers:ConversionResultEntry">
+                                                <views:ConversionComparisonRow
+                                                    Entry="{x:Bind}"
+                                                    CachedArtworkOnly="True"
+                                                    RollbackClick="ConversionRollbackButton_Click" />
+                                            </DataTemplate>
+                                        </views:ConversionResultTemplateSelector.ComparisonTemplate>
+                                    </views:ConversionResultTemplateSelector>
+                                </ListView.ItemTemplateSelector>
                             </ListView>
                             <TextBlock
                                 x:Name="NoConversionText"

@@ -29,6 +29,7 @@
     <EmbeddedResource Include="..\FluentDL\Views\CompactLocalRow.xaml" LogicalName="CompactLocalRow.xaml" />
     <EmbeddedResource Include="..\FluentDL\Views\CompactLocalHeader.xaml" LogicalName="CompactLocalHeader.xaml" />
     <EmbeddedResource Include="..\FluentDL\Views\CompactResultRow.xaml" LogicalName="CompactResultRow.xaml" />
+    <EmbeddedResource Include="..\FluentDL\Views\ConversionComparisonRow.xaml" LogicalName="ConversionComparisonRow.xaml" />
     <EmbeddedResource Include="..\FluentDL\Views\QueueArtworkTile.xaml" LogicalName="QueueArtworkTile.xaml" />
     <EmbeddedResource Include="..\FluentDL\Assets\Updater\InstallUpdate.ps1" LogicalName="InstallUpdate.ps1" />
     <EmbeddedResource Include="..\FluentDL\FluentDL.csproj" LogicalName="UpdaterProject.xml" />

@@ -1,3 +1,5 @@
+using FluentDL.Core.Sources;
+using FluentDL.Helpers;
 using FluentDL.Models;
 
 namespace FluentDL.Views;
@@ -7,20 +9,20 @@ public sealed partial class QueuePage
 {
     internal async Task ShowCompactSummaryFixtureAsync(IReadOnlyList<SongSearchObject> songs)
     {
-        successSource.Clear();
-        warningSource.Clear();
-        errorSource.Clear();
+        ClearConversionSummary();
         for (var index = 14; index >= 0; index--)
         {
-            var bucket = index < 5 ? successSource : index < 10 ? warningSource : errorSource;
+            var level = index < 5 ? StatusLevel.Success : index < 10 ? StatusLevel.Warning : StatusLevel.Error;
             var song = songs[index];
-            bucket.TryAdd(index % 5 == 0 ? new AlbumSearchObject
+            SongSearchObject item = index % 5 == 0 ? new AlbumSearchObject
             {
                 Title = $"Fixture album result {index / 5 + 1}", Artists = song.Artists,
                 TracksCount = 12, Duration = song.Duration, ReleaseDate = song.ReleaseDate,
                 LocalBitmapImage = song.LocalBitmapImage,
-            } : song, (index, 0));
+            } : song;
+            conversionResults[(index, 0)] = new ConversionResultEntry(level, item, (index, 0));
         }
+        UpdateLastResultsMenuState();
         await ShowConversionDialog();
     }
 }

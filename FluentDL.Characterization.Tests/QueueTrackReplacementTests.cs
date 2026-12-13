@@ -1,4 +1,5 @@
 using FluentDL.Core.Sources;
+using FluentDL.Helpers;
 using FluentDL.Models;
 using FluentDL.Services;
 using FluentDL.ViewModels;
@@ -38,9 +39,15 @@ public class QueueTrackReplacementTests
         Assert.AreEqual(2, restored[0].QueueCounter);
 
         // Both source outcomes remain in the conversion summary even though the queue has one target row.
-        var outcomes = new Dictionary<SongSearchObject, (int Queue, int Track)>
-        { [earlierMatch] = (0, 0), [laterMatch] = (2, 0) };
-        Assert.AreEqual(2, QueuePage.OrderedConversionResults(outcomes).Count);
+        var outcomes = new[]
+        {
+            new ConversionResultEntry(StatusLevel.Success, first, earlierMatch, (0, 0), mergedWithExisting: false),
+            new ConversionResultEntry(StatusLevel.Success, last, laterMatch, (2, 0), mergedWithExisting: !laterFinishesFirst),
+        };
+        var orderedOutcomes = QueuePage.OrderedConversionResults(outcomes);
+        Assert.AreEqual(2, orderedOutcomes.Count);
+        Assert.AreSame(first, orderedOutcomes[0].BeforeItem);
+        Assert.AreSame(last, orderedOutcomes[1].BeforeItem);
 
         var retainedKey = QueueTrackReplacement.KeyOf(rows[0]);
         rows.RemoveAt(0);

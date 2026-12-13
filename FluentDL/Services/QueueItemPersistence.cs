@@ -28,6 +28,19 @@ internal static class QueueItemPersistence
         transaction.Commit();
     }
 
+    internal static async Task ApplyBatchAsync(
+        SqliteConnection connection,
+        string? removedHash,
+        IReadOnlyList<(string Hash, string Json)> upserts)
+    {
+        using var transaction = connection.BeginTransaction();
+        foreach (var (hash, json) in upserts)
+            await UpsertAsync(connection, transaction, hash, json, keepImage: false);
+        if (removedHash != null && !upserts.Any(item => item.Hash == removedHash))
+            await DeleteAsync(connection, transaction, removedHash);
+        transaction.Commit();
+    }
+
     /// <summary>
     /// Replaces a saved album with its tracks, which already have consecutive positions starting at the album's. Rows
     /// after the album move down by <paramref name="shift"/> so every row keeps its own position.
