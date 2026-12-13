@@ -1,0 +1,106 @@
+name: CLI Homebrew release
+
+# Automatically updates Formula/fluentdl-cli.rb in DerekYang2/homebrew-tap whenever a cli-v* GitHub release is
+# published (once the HOMEBREW_TAP_TOKEN repository secret is set with Contents: Read and write on homebrew-tap).
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published CLI release tag, such as cli-v0.1.1
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  homebrew:
+    name: Update Homebrew tap formula
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'cli-v')
+    runs-on: ubuntu-latest
+    steps:
+      - id: meta
+        name: Resolve release tag and token availability
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          HAS_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
+        run: |
+          tag="$RELEASE_TAG"
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            tag="$INPUT_TAG"
+          fi
+          if [[ "$tag" != cli-v* ]]; then
+            echo "::error::Tag '$tag' must start with 'cli-v'."
+            exit 1
+          fi
+          version="${tag#cli-v}"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$ ]]; then
+            echo "::error::'$version' is not a valid Homebrew formula version."
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "has_token=$HAS_TOKEN" >> "$GITHUB_OUTPUT"
+          if [[ "$HAS_TOKEN" != "true" ]]; then
+            echo "::notice::HOMEBREW_TAP_TOKEN repository secret is not set; skipping automatic DerekYang2/homebrew-tap update."
+          fi
+
+      - name: Checkout FluentDL
+        if: steps.meta.outputs.has_token == 'true'
+        uses: actions/checkout@v4
+        with:
+          path: fluentdl
+
+      - name: Checkout homebrew-tap
+        if: steps.meta.outputs.has_token == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: DerekYang2/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: tap
+
+      - name: Download release checksums and regenerate formula
+        if: steps.meta.outputs.has_token == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          gh release download $env:TAG --repo $env:GH_REPO --pattern SHA256SUMS.txt --dir $env:RUNNER_TEMP --clobber
+          $sums = @{}
+          foreach ($line in Get-Content "$env:RUNNER_TEMP/SHA256SUMS.txt") {
+            if ($line -match '^([0-9A-Fa-f]{64})\s+\*?(.+)$') {
+              $sums[$Matches[2].Trim()] = $Matches[1]
+            }
+          }
+          $v = $env:VERSION
+          & ./fluentdl/scripts/generate-homebrew-formula.ps1 `
+            -Version $v `
+            -OsxArm64Sha256 $sums["fluentdl-cli-$v-osx-arm64.tar.gz"] `
+            -OsxX64Sha256 $sums["fluentdl-cli-$v-osx-x64.tar.gz"] `
+            -LinuxArm64Sha256 $sums["fluentdl-cli-$v-linux-arm64.tar.gz"] `
+            -LinuxX64Sha256 $sums["fluentdl-cli-$v-linux-x64.tar.gz"] `
+            -Repo $env:GH_REPO `
+            -OutFile tap/Formula/fluentdl-cli.rb
+
+      - name: Commit and push updated formula
+        if: steps.meta.outputs.has_token == 'true'
+        working-directory: tap
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet Formula/fluentdl-cli.rb; then
+            echo "Formula/fluentdl-cli.rb is already up to date."
+            exit 0
+          fi
+          git add Formula/fluentdl-cli.rb
+          git commit -m "fluentdl-cli $VERSION"
+          git push
