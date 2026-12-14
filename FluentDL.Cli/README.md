@@ -2,28 +2,37 @@
 
 Cross-platform headless CLI built on `FluentDL.Core` and `FluentDL.Sources`. It searches and matches tracks across Qobuz, TIDAL, Deezer, Spotify, and YouTube, reads playlists, and downloads audio files.
 
-See the [CLI wiki](https://github.com/DerekYang2/FluentDL/wiki/CLI) for full installation and usage notes.
+See the [CLI documentation](https://derekyang2.github.io/FluentDL/cli/) for full installation, initial setup, and command reference.
 
-## Setup
+## Install
 
-Download a release archive for Windows, Linux, or macOS from [Releases](https://github.com/DerekYang2/FluentDL/releases), or build from source with the .NET 10 SDK:
+- **Homebrew (macOS and Linux):**
+  ```bash
+  brew install DerekYang2/tap/fluentdl-cli
+  ```
+- **Direct release archives (Windows, Linux, macOS):** Download a self-contained archive for your platform from [CLI Releases](https://github.com/DerekYang2/FluentDL/releases?q=cli-v&expanded=true).
+- **Build from source (.NET 10 SDK):**
+  ```bash
+  dotnet build FluentDL.Cli/FluentDL.Cli.csproj -c Release
+  ```
+
+Release archives bundle our minimal audio-only FFmpeg build for all six platforms (source builds copy Windows `ffmpeg.exe` when present in `FluentDL/Assets/ffmpeg/`, and fall back to `ffmpeg` on `PATH` on Linux and macOS). Install `yt-dlp` on `PATH` if you want YouTube streams.
+
+## Initial setup
+
+On Windows, `fluentdl-cli` automatically reads FluentDL Desktop's saved sign-ins read-only and overlays any CLI settings on top in memory.
+
+For standalone setups (macOS, Linux, WSL2, or Windows without Desktop), configure a download directory and at least one source with `config set` (use `--stdin` to keep secrets out of shell history), interactive OAuth (`auth login`), or `FLUENTDL_*` environment variables:
 
 ```bash
-dotnet build FluentDL.Cli/FluentDL.Cli.csproj -c Release
-```
-
-Release archives bundle our minimal audio-only FFmpeg build (source builds copy Windows `ffmpeg.exe` when present in `FluentDL/Assets/ffmpeg/`, and fall back to `ffmpeg` on `PATH` on Linux and macOS). Install `yt-dlp` on `PATH` if you want YouTube streams.
-
-Configure sign-ins with `config set` (use `--stdin` to keep secrets out of shell history), interactive OAuth (`auth login`), or `FLUENTDL_*` environment variables:
-
-```bash
-fluentdl-cli config set deezer-arl --stdin
 fluentdl-cli config set download-dir ~/Music
-fluentdl-cli auth login tidal
+fluentdl-cli auth login tidal          # add --no-browser over SSH or WSL2
+fluentdl-cli config set deezer-arl --stdin
+fluentdl-cli check-settings
 fluentdl-cli auth status
 ```
 
-Release builds include the TIDAL download client configuration; source builds require `FLUENTDL_TIDAL_DOWNLOAD_CLIENT_ID` or `FLUENTDL_TIDAL_DOWNLOAD_CONFIG_URL` at build time for `auth login tidal`. On Windows, `fluentdl-cli` also reads FluentDL Desktop's saved sign-ins read-only and overlays any CLI settings on top in memory.
+Until at least one setting is saved, unauthenticated searches (such as Deezer) still work and include a `"No FluentDL settings found..."` warning. Release builds include the TIDAL download client configuration; source builds require `FLUENTDL_TIDAL_DOWNLOAD_CLIENT_ID` or `FLUENTDL_TIDAL_DOWNLOAD_CONFIG_URL` at build time for `auth login tidal`.
 
 ## Usage
 
