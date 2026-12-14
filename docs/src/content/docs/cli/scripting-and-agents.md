@@ -51,11 +51,12 @@ Use `--dry-run` first when testing uncertain metadata matches or new scripts.
 
 ## Using with AI coding agents (`SKILL.md`)
 
-The repository ships an agent skill file at [`FluentDL.Cli/SKILL.md`](https://github.com/DerekYang2/FluentDL/blob/master/FluentDL.Cli/SKILL.md) that teaches AI coding agents how to run `fluentdl-cli` safely:
+The repository ships an agent skill file at [`FluentDL.Cli/SKILL.md`](https://github.com/DerekYang2/FluentDL/blob/master/FluentDL.Cli/SKILL.md) that teaches AI coding agents how to run `fluentdl-cli` reliably:
 
 - Checking `check-settings` and `auth status` first without reading `settings.json` or printing secrets.
+- Running a staged playlist conversion workflow: export with `playlists tracks`, pipe directly into `match --sources qobuz,tidal,deezer`, triage `exact` vs. `close`/`unverified` (checking `durationDeltaMs` and version mismatches) vs. `notFound`, rescue missing tracks with cleaned `search` queries or pinned `youtubeId` + `metadataUrl` YouTube fallbacks, and inspect every JSONL `done`/`error` line.
 - Choosing `--artist` alongside `--title`, `--dry-run` before writes, and `--stdin` for credentials.
-- Understanding the YouTube lossless gate, overwrite behavior, OAuth caveats, and exit codes.
+- Understanding the YouTube lossless gate, non-overwriting upgrades, OAuth caveats, and exit codes.
 
 Copy `FluentDL.Cli/SKILL.md` into your agent's skills directory (or point your agent at it) to enable `fluentdl-cli` workflows.
 
