@@ -44,7 +44,7 @@ After a conversion finishes, the **Conversion Summary** sorts results into tabs,
 | **Warning** (yellow) | Likely match via Spotify lookup or metadata comparison. Review these. |
 | **Error** (red) | No match found. |
 
-![Conversion Summary with matches](../../assets/screenshots/queue-summary.png)
+![Side-by-side Conversion Summary converting Deezer tracks to TIDAL with per-row Undo buttons](../../assets/screenshots/queue-summary.png)
 
 ### Side-by-side comparison and rollback
 
@@ -61,7 +61,9 @@ Press **Filter** in the toolbar to narrow down a large queue:
 - **Sources:** show only selected services (none checked shows all).
 - **Status:** filter by **Success**, **Warning**, **Error**, or **Not run** (none checked shows all).
 
-A badge on **Filter** shows how many filter criteria are active, and the counter updates to show how many rows match (for example, `23 of 112 tracks`).
+A badge on **Filter** shows how many filter criteria are active, and the counter updates to show how many rows match (for example, `1 of 11 tracks`).
+
+![Queue Filter flyout filtering by text and Success status](../../assets/screenshots/queue-filter.png)
 
 :::note
 While a filter is active, **Convert**, **Download**, **Upload playlist**, and **Clear** act **only on the shown rows**. Hidden rows stay untouched in the queue. Filters are not saved across app restarts.

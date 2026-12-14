@@ -1,13 +1,13 @@
 ---
 title: FluentDL CLI
-description: Install and get started with fluentdl-cli on Windows, macOS, and Linux.
+description: Install, set up, and get started with fluentdl-cli on Windows, macOS, and Linux.
 sidebar:
   label: Overview and installation
 ---
 
 `fluentdl-cli` is the cross-platform headless command-line interface for FluentDL. It runs on Windows, macOS, and Linux (x64 and ARM64) using the same `FluentDL.Core` and `FluentDL.Sources` engine as FluentDL Desktop.
 
-Use it to search and match tracks across Qobuz, TIDAL, Deezer, Spotify, and YouTube, inspect playlists, and download lossless FLAC or MP3 audio with structured JSON and JSONL output. It works standalone on any supported OS, with no desktop app required.
+Use it to search and match tracks across Qobuz, TIDAL, Deezer, Spotify, and YouTube, inspect playlists, and download lossless FLAC or MP3 audio with structured JSON and JSONL output. It works standalone on any supported OS without installing the desktop app.
 
 ## Installation
 
@@ -17,15 +17,20 @@ Use it to search and match tracks across Qobuz, TIDAL, Deezer, Spotify, and YouT
 brew install DerekYang2/tap/fluentdl-cli
 ```
 
-To upgrade later:
+To upgrade or uninstall later:
 
 ```bash
 brew upgrade fluentdl-cli
+brew uninstall fluentdl-cli
 ```
+
+:::note[Ubuntu on WSL2]
+Ubuntu on WSL2 does not include Homebrew by default. If you want to install via Homebrew in WSL2, install [Homebrew on Linux](https://docs.brew.sh/Homebrew-on-Linux) first, or use the Linux `.tar.gz` archive below without Homebrew.
+:::
 
 ### Direct release archives (Windows, macOS, and Linux)
 
-Download the self-contained archive for your platform from the [CLI releases](https://github.com/DerekYang2/FluentDL/releases?q=cli-v&expanded=true) page:
+Download the self-contained archive for your platform from [CLI Releases](https://github.com/DerekYang2/FluentDL/releases?q=cli-v&expanded=true):
 
 | Platform | Archive |
 | --- | --- |
@@ -57,24 +62,72 @@ dotnet build FluentDL.Cli/FluentDL.Cli.csproj -c Release
 
 Source builds copy Windows `ffmpeg.exe` when present in `FluentDL/Assets/ffmpeg/`, and fall back to `ffmpeg` on `PATH` on Linux and macOS. Release builds include the TIDAL download client configuration; source builds require `FLUENTDL_TIDAL_DOWNLOAD_CLIENT_ID` or `FLUENTDL_TIDAL_DOWNLOAD_CONFIG_URL` at build time for `auth login tidal`.
 
+## Initial setup
+
+On a brand-new install, unauthenticated searches (such as Deezer) already work, and commands print a `"No FluentDL settings found..."` warning until you save at least one setting.
+
+### If you already use FluentDL Desktop on Windows
+
+You do not need to re-enter your sign-ins. On Windows, `fluentdl-cli` automatically reads FluentDL Desktop's saved settings read-only. Run `fluentdl-cli check-settings` to confirm your sources and FFmpeg are detected.
+
+### Standalone setup (macOS, Linux, WSL2, or Windows without Desktop)
+
+1. **Set a default download folder** (used whenever `--out` is omitted):
+
+   ```bash
+   fluentdl-cli config set download-dir ~/Music
+   ```
+
+2. **Sign in to at least one download source.** Pick whichever service you use:
+   - **TIDAL (interactive OAuth):**
+
+     ```bash
+     fluentdl-cli auth login tidal
+     ```
+
+     Pass `--no-browser` over SSH or in WSL2 if no browser opens automatically. After signing in, paste the full `https://tidal.com/android/login/auth?code=...` redirect URL back into the prompt.
+   - **Deezer (ARL cookie):** get your [Deezer ARL](/FluentDL/services/deezer/#get-your-arl), then run:
+
+     ```bash
+     fluentdl-cli config set deezer-arl --stdin
+     ```
+
+     Paste the ARL, press Enter, then press `Ctrl+D` (macOS/Linux) or `Ctrl+Z` then Enter (Windows).
+   - **Qobuz (ID and token):** get your [Qobuz ID and token](/FluentDL/services/qobuz/#get-your-id-and-token), then run:
+
+     ```bash
+     fluentdl-cli config set qobuz-user-id <id>
+     fluentdl-cli config set qobuz-auth-token --stdin
+     ```
+   - **Spotify (optional, for private playlists and reliable ISRC matching):** configure `spotify-client-id` and `spotify-client-secret`, then run `fluentdl-cli auth login spotify`. See [Sign-in and configuration](/FluentDL/cli/configuration/#interactive-oauth-sign-in-auth).
+
+3. **Verify everything is ready:**
+
+   ```bash
+   fluentdl-cli check-settings
+   fluentdl-cli auth status
+   ```
+
+   Confirm `"loaded": true`, `"ffmpegAvailable": true`, and `true` under the sources you configured.
+
+:::note[WSL2 uses Linux settings]
+Inside WSL2, `fluentdl-cli` runs as a Linux binary and reads `~/.config/fluentdl-cli/settings.json`. It does not read your Windows FluentDL Desktop settings automatically, and Windows DPAPI OAuth sessions cannot be copied into WSL2. Run `config set` and `auth login` inside WSL2 directly.
+:::
+
 ## Quick start
 
 ```bash
-# 1. Check what is configured (booleans only, no secrets printed)
-fluentdl-cli check-settings
-
-# 2. Configure a download directory and sign in to a source
-fluentdl-cli config set download-dir ~/Music
-fluentdl-cli auth login tidal
-
-# 3. Search across services
+# Search across services
 fluentdl-cli search "Dreams Fleetwood Mac" --sources qobuz,tidal,deezer,youtube
 
-# 4. Preview a download match without writing files
+# Match a track across services
+fluentdl-cli match --title "Dreams" --artist "Fleetwood Mac" --isrc USWB11301111
+
+# Preview a download match without writing files
 fluentdl-cli download "https://open.spotify.com/track/0ofHAoxe9vBkTCp2UQIavz" --dry-run
 
-# 5. Download the track
+# Download the track
 fluentdl-cli download "https://open.spotify.com/track/0ofHAoxe9vBkTCp2UQIavz" --out ~/Music
 ```
 
-Next: set up credentials in [Sign-in and configuration](/FluentDL/cli/configuration/), or see all subcommands in [Commands](/FluentDL/cli/commands/).
+Next: see every configuration key and environment variable in [Sign-in and configuration](/FluentDL/cli/configuration/), or inspect all subcommands in [Commands](/FluentDL/cli/commands/).

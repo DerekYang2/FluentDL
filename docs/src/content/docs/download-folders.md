@@ -53,14 +53,14 @@ Leaving a rule blank uses its default:
 **Sort everything by artist and album.** Turn on **Create Track Subfolder**, turn off **Create Album Subfolder**, and set the track subfolder rule to `{artist}/{year} - {album}`. Single tracks and album downloads land in the same structure:
 
 ```text
-Music/Daft Punk/2001 - Discovery/1. One More Time.flac
+Music/Fleetwood Mac/1977 - Rumours/2. Dreams.flac
 ```
 
 **Keep single tracks flat, with albums grouped.** Turn off **Create Track Subfolder**, turn on **Create Album Subfolder**, and set the album subfolder rule to `{artist} - {album}`:
 
 ```text
-Downloads/1. One More Time.flac
-Downloads/Daft Punk - Discovery/1. One More Time.flac
+Downloads/2. Dreams.flac
+Downloads/Fleetwood Mac - Rumours/2. Dreams.flac
 ```
 
 ## Cover art

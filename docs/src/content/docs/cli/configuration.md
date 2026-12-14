@@ -11,11 +11,13 @@ description: Configure fluentdl-cli settings, sign in with OAuth or tokens, use 
 | --- | --- |
 | **Windows** | `%APPDATA%\fluentdl-cli\settings.json` (OAuth sessions encrypted with Windows DPAPI) |
 | **macOS** | `~/Library/Application Support/fluentdl-cli/settings.json` (folder `0700`, file `0600`) |
-| **Linux** | `$XDG_CONFIG_HOME/fluentdl-cli/settings.json` or `~/.config/fluentdl-cli/settings.json` (folder `0700`, file `0600`) |
+| **Linux / WSL2** | `$XDG_CONFIG_HOME/fluentdl-cli/settings.json` or `~/.config/fluentdl-cli/settings.json` (folder `0700`, file `0600`) |
 
-On Windows, if FluentDL Desktop is installed, `fluentdl-cli` reads Desktop's saved sign-ins read-only and overlays any CLI settings on top in memory. Running `config set` or `auth login` writes only to the CLI's own `settings.json`.
+- **Windows with FluentDL Desktop:** `fluentdl-cli` reads Desktop's saved sign-ins read-only and overlays any CLI settings on top in memory. Running `config set` or `auth login` writes only to the CLI's own `settings.json`.
+- **WSL2:** WSL2 runs Linux, so `fluentdl-cli` uses `~/.config/fluentdl-cli/settings.json` and does not read Windows Desktop settings automatically.
+- **First-run warning:** Until a settings file exists (or `--settings` / `FLUENTDL_*` overrides are supplied), commands include a `"No FluentDL settings found..."` warning while still allowing unauthenticated searches. Once you save your first setting or sign in, the warning disappears.
 
-You can point any command at a different settings file with `--settings <path>` or `FLUENTDL_SETTINGS_PATH`.
+Point any command at a different settings file with `--settings <path>` or `FLUENTDL_SETTINGS_PATH`.
 
 ## Interactive OAuth sign-in (`auth`)
 
@@ -36,17 +38,17 @@ fluentdl-cli auth logout tidal
 fluentdl-cli auth logout spotify
 ```
 
-Pass `--no-browser` over SSH or in headless terminals so `auth login` prints the authorization URL instead of launching a browser.
+Pass `--no-browser` over SSH, in WSL2, or in headless terminals so `auth login` prints the authorization URL instead of launching a browser.
 
 ### OAuth details
 
 - **TIDAL (`auth login tidal`):** Generates a fresh PKCE state on every invocation. After signing in, your browser lands on a `https://tidal.com/android/login/auth?code=...` redirect URL (which shows "Page not found" in the browser). Paste that full URL back into the same `auth login tidal` prompt that printed the authorize URL.
 - **Spotify (`auth login spotify`):** Requires `spotify-client-id` and `spotify-client-secret` to be configured first. It listens on `http://127.0.0.1:5543/callback`, so register that exact Redirect URI in your [Spotify developer app](/FluentDL/services/spotify/#set-up-developer-credentials).
-- **Cross-OS portability:** On Windows, OAuth sessions (`tidal_download_session` and `spotify_user_session`) are protected with Windows DPAPI and cannot be decrypted on Linux or macOS. Sign in again with `auth login` on the target OS instead of copying `settings.json`.
+- **Cross-OS portability:** On Windows, OAuth sessions (`tidal_download_session` and `spotify_user_session`) are protected with Windows DPAPI and cannot be decrypted on Linux, WSL2, or macOS. Sign in again with `auth login` on the target OS instead of copying `settings.json`.
 
 ## Token and preference settings (`config`)
 
-Use `config` to inspect and update `settings.json`. Use `--stdin` when setting secrets so tokens stay out of your shell history.
+Use `config` to inspect and update `settings.json`. Pass `--stdin` when setting secrets so tokens stay out of your shell history (paste the token, press Enter, then press `Ctrl+D` on macOS/Linux or `Ctrl+Z` then Enter on Windows, or pipe it from another command):
 
 ```bash
 # Save secrets via stdin
