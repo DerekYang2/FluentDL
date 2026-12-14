@@ -18,6 +18,9 @@ export default defineConfig({
 			social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/DerekYang2/FluentDL' }],
 			editLink: { baseUrl: 'https://github.com/DerekYang2/FluentDL/edit/master/docs/' },
 			lastUpdated: true,
+			components: {
+				MarkdownContent: './src/components/MarkdownContent.astro',
+			},
 			plugins: [lucode(), starlightImageZoom(), starlightLinksValidator()],
 			sidebar: [
 				{ label: 'Getting started', items: ['installation', 'first-steps'] },
