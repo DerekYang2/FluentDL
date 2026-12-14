@@ -2,6 +2,7 @@
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import lucode from 'lucode-starlight';
+import starlightImageZoom from 'starlight-image-zoom';
 import starlightLinksValidator from 'starlight-links-validator';
 
 // https://astro.build/config
@@ -17,7 +18,7 @@ export default defineConfig({
 			social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/DerekYang2/FluentDL' }],
 			editLink: { baseUrl: 'https://github.com/DerekYang2/FluentDL/edit/master/docs/' },
 			lastUpdated: true,
-			plugins: [lucode(), starlightLinksValidator()],
+			plugins: [lucode(), starlightImageZoom(), starlightLinksValidator()],
 			sidebar: [
 				{ label: 'Getting started', items: ['installation', 'first-steps'] },
 				{
