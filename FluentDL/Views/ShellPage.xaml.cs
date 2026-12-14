@@ -68,7 +68,7 @@ public sealed partial class ShellPage : Page
         {
             var launched = false;
             try { launched = await OpenHelpAsync(HelpUri); }
-            catch (Exception error) { Serilog.Log.Warning(error, "Could not open the FluentDL wiki"); }
+            catch (Exception error) { Serilog.Log.Warning(error, "Could not open the FluentDL docs"); }
             if (launched || XamlRoot == null) return;
 
             var dialog = new ContentDialog
