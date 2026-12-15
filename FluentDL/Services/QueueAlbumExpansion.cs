@@ -48,4 +48,72 @@ internal sealed class QueueAlbumExpansion(SourceRegistry sources)
         }
         return new(rows, skipped);
     }
+
+    /// <summary>
+    /// Plans album-to-tracks replacement and awaits SQLite persistence while holding <paramref name="gate"/>,
+    /// mutating the live collection and shifting counters only after storage succeeds.
+    /// </summary>
+    internal static async Task<QueueObject[]?> ApplyReplacementAsync(
+        IList<QueueObject> source,
+        ISet<string> keys,
+        QueueObject album,
+        IReadOnlyList<QueueObject> replacementRows,
+        Func<string, int, int, IReadOnlyList<(string Hash, string Json)>, Task> persistAsync,
+        SemaphoreSlim gate,
+        Action<int, int>? onCountersShifted = null,
+        Func<bool>? isClosing = null)
+    {
+        if (isClosing?.Invoke() ?? false) return null;
+        await gate.WaitAsync();
+        try
+        {
+            if (isClosing?.Invoke() ?? false) return null;
+            var index = source.IndexOf(album);
+            if (index < 0) return null;
+
+            var position = album.QueueCounter ?? index;
+            var candidateKeys = new HashSet<string>(keys, StringComparer.Ordinal);
+            var accepted = replacementRows.Where(row => candidateKeys.Add(QueueTrackReplacement.KeyOf(row))).ToArray();
+            var shift = Math.Max(0, accepted.Length - 1);
+            var albumStorageHash = QueueTrackReplacement.StorageHashOf(album);
+            var excluded = new[] { album };
+            // Avoid colliding with the album hash being replaced or any surviving row's legacy PersistedHash.
+            var reservedHashes = new HashSet<string>(StringComparer.Ordinal) { albumStorageHash };
+            var allocatedHashes = new string[accepted.Length];
+            var payload = new (string Hash, string Json)[accepted.Length];
+            for (var i = 0; i < accepted.Length; i++)
+            {
+                var hash = QueueTrackReplacement.ResolveStorageHash(source, QueueTrackReplacement.KeyOf(accepted[i]), excluded, reservedHashes);
+                reservedHashes.Add(hash);
+                allocatedHashes[i] = hash;
+                payload[i] = (hash, QueueTrackReplacement.SerializeWithCounter(accepted[i], position + i));
+            }
+
+            await persistAsync(albumStorageHash, position, shift, payload);
+            if (isClosing?.Invoke() ?? false) return null;
+
+            var albumKey = QueueTrackReplacement.KeyOf(album);
+            keys.Remove(albumKey);
+            source.RemoveAt(index);
+            if (shift > 0)
+            {
+                foreach (var row in source)
+                    if (row.QueueCounter > position) row.QueueCounter += shift;
+                onCountersShifted?.Invoke(position, shift);
+            }
+            for (var i = 0; i < accepted.Length; i++)
+            {
+                var row = accepted[i];
+                row.QueueCounter = position + i;
+                row.PersistedHash = allocatedHashes[i];
+                keys.Add(QueueTrackReplacement.KeyOf(row));
+                source.Insert(index++, row);
+            }
+            return accepted;
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
 }

@@ -406,7 +406,7 @@ internal sealed class TidalSource : ISourceSession, IAccountLogin, ISearchSource
                 .FirstOrDefault();
             return new MatchResult(match, match != null ? MatchKind.Close : MatchKind.NotFound);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             return new MatchResult(null, MatchKind.NotReported);
         }

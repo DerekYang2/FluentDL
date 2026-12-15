@@ -42,6 +42,7 @@ internal sealed class QueueArtworkLoader
         this.dispatcher = dispatcher;
         this.placeholder = placeholder;
         source.CollectionChanged += Changed;
+        AttachRows(source);
         workers = Enumerable.Range(0, 4).Select(_ => Task.Run(ConsumeAsync)).ToArray();
     }
 
@@ -64,6 +65,7 @@ internal sealed class QueueArtworkLoader
         {
             stopped = true;
             source.CollectionChanged -= Changed;
+            var cleared = entries.Values.Select(entry => (entry.Url, Rows: entry.Rows.ToArray())).ToArray();
             foreach (var entry in entries.Values)
             {
                 entry.Cancellation.Cancel();
@@ -73,6 +75,11 @@ internal sealed class QueueArtworkLoader
             entries.Clear();
             pending.Writer.TryComplete();
             http.CancelPendingRequests();
+            foreach (var (url, rows) in cleared)
+            {
+                foreach (var row in rows) ClearStuckLoadingState(row);
+                ArtworkChanged?.Invoke(url);
+            }
         }
         return Task.WhenAll(workers);
     }
@@ -121,7 +128,12 @@ internal sealed class QueueArtworkLoader
                 }
             }
         if (args.NewItems == null || args.Action == NotifyCollectionChangedAction.Move) return;
-        foreach (QueueObject row in args.NewItems)
+        AttachRows(args.NewItems.Cast<QueueObject>());
+    }
+
+    private void AttachRows(IEnumerable<QueueObject> rows)
+    {
+        foreach (var row in rows)
         {
             if (row.Source == SourceIds.Local || !Uri.TryCreate(row.ImageLocation, UriKind.Absolute, out var uri)
                 || uri.Scheme is not ("http" or "https")) continue;
@@ -147,7 +159,7 @@ internal sealed class QueueArtworkLoader
                 if (entry.Published)
                 {
                     row.LocalBitmapImage = entry.Image;
-                    _ = ObserveAsync(DatabaseService.SaveArtworkAsync(QueueViewModel.GetHash(row), entry.Url, null));
+                    _ = ObserveAsync(DatabaseService.SaveArtworkAsync(QueueTrackReplacement.StorageHashOf(row), entry.Url, null));
                 }
             }
         }
@@ -190,7 +202,7 @@ internal sealed class QueueArtworkLoader
                         await image.SetSourceAsync(stream).AsTask(token);
                     }
                     token.ThrowIfCancellationRequested();
-                    var writes = entry.Rows.Select(row => DatabaseService.SaveArtworkAsync(QueueViewModel.GetHash(row), entry.Url, bytes)).ToArray();
+                    var writes = entry.Rows.Select(row => DatabaseService.SaveArtworkAsync(QueueTrackReplacement.StorageHashOf(row), entry.Url, bytes)).ToArray();
                     entry.Image = image;
                     entry.Published = true;
                     foreach (var row in entry.Rows)

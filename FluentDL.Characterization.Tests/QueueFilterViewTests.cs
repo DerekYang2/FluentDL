@@ -1,10 +1,14 @@
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
+using System.IO.Compression;
+using FluentDL.Core.Services;
 using FluentDL.Core.Sources;
+using FluentDL.Core.Updates;
 using FluentDL.Helpers;
 using FluentDL.Models;
 using FluentDL.Services;
 using FluentDL.ViewModels;
+using Microsoft.Data.Sqlite;
 
 namespace FluentDL.Characterization.Tests;
 
@@ -254,5 +258,393 @@ public class QueueFilterViewTests
         view.SetFilter(From(SourceIds.Deezer, SourceIds.Tidal));
         CollectionAssert.AreEqual(new[] { "Alpha", "Beta", "Gamma" }, Titles(view));
         CollectionAssert.AreEqual(new[] { NotifyCollectionChangedAction.Add }, actions);
+    }
+
+    [TestMethod]
+    public void UnpinnedStatusTransitionsUpdateVisibleRowsLiveAndCleanUpSubscriptions()
+    {
+        var first = Row("First");
+        first.ConversionStatus = QueueConversionStatus.Error;
+        var second = Row("Second");
+        second.ConversionStatus = QueueConversionStatus.Success;
+        var queue = new ObservableCollection<QueueObject> { first, second };
+
+        using var view = new QueueFilterView(queue, new QueueFilter("", Array.Empty<string>(), new[] { QueueConversionStatus.Error }));
+        CollectionAssert.AreEqual(new[] { "First" }, Titles(view));
+
+        // Unpinned transitions update Visible immediately in both directions.
+        first.ConversionStatus = QueueConversionStatus.Success;
+        second.ConversionStatus = QueueConversionStatus.Error;
+        CollectionAssert.AreEqual(new[] { "Second" }, Titles(view));
+
+        // Removing a row must unsubscribe so later status updates on the detached object never re-add it.
+        queue.Remove(first);
+        first.ConversionStatus = QueueConversionStatus.Error;
+        CollectionAssert.AreEqual(new[] { "Second" }, Titles(view));
+
+        // Disposing must unsubscribe remaining rows too.
+        view.Dispose();
+        second.ConversionStatus = QueueConversionStatus.Success;
+        CollectionAssert.AreEqual(new[] { "Second" }, Titles(view));
+    }
+
+    [TestMethod]
+    public async Task FilteredRemoveDeletesByPersistedStorageHashAndProtectsHiddenRowWithCollidingKey()
+    {
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        using (var create = connection.CreateCommand())
+        {
+            create.CommandText = "CREATE TABLE Items (Hash TEXT PRIMARY KEY, JsonText TEXT NOT NULL, Image BLOB, CreatedUtc TEXT NOT NULL);";
+            await create.ExecuteNonQueryAsync();
+        }
+
+        // Legacy imported DB where row 1's SQLite Hash ("legacy-key") differs from Source+Id ("deezer1"),
+        // while hidden row 2's SQLite Hash happens to be "deezer1" (holding Source+Id "deezer2").
+        var shown = new QueueObject(new SongSearchObject { Source = SourceIds.Deezer, Id = "1", Title = "Shown", QueueCounter = 0 })
+        {
+            PersistedHash = "legacy-key",
+        };
+        var hidden = new QueueObject(new SongSearchObject { Source = SourceIds.Deezer, Id = "2", Title = "Hidden", QueueCounter = 1 })
+        {
+            PersistedHash = "deezer1",
+        };
+        await QueueItemPersistence.SaveMetadataAsync(connection, "legacy-key", shown.ToString());
+        await QueueItemPersistence.SaveMetadataAsync(connection, "deezer1", hidden.ToString());
+
+        var queue = new ObservableCollection<QueueObject> { shown, hidden };
+        var keys = queue.Select(QueueTrackReplacement.KeyOf).ToHashSet();
+        using var gate = new SemaphoreSlim(1, 1);
+
+        var removed = await QueueRestore.RemoveRowsAsync(
+            queue, keys, new[] { shown }, hashes => QueueItemPersistence.RemoveManyAsync(connection, hashes), gate);
+        Assert.AreEqual(1, removed);
+        CollectionAssert.AreEqual(new[] { hidden }, queue.ToArray());
+        CollectionAssert.AreEquivalent(new[] { QueueTrackReplacement.KeyOf(hidden) }, keys.ToArray());
+
+        // Reloading SQLite must still contain hidden ("deezer1" -> Id="2") and no longer contain "legacy-key".
+        var surviving = new List<(string Hash, string Id)>();
+        using var select = connection.CreateCommand();
+        select.CommandText = "SELECT Hash, JsonText FROM Items";
+        await using var reader = await select.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+        {
+            var parsed = QueueObject.ParseSaved(reader.GetString(1));
+            Assert.IsNotNull(parsed);
+            surviving.Add((reader.GetString(0), parsed.Id));
+        }
+        CollectionAssert.AreEqual(new[] { ("deezer1", "2") }, surviving);
+    }
+
+    [TestMethod]
+    public async Task PausedRestoreSerializesConcurrentAdditionsAndRejectsIncompatibleSchemaBackup()
+    {
+        using var gate = new SemaphoreSlim(1, 1);
+        var restoreStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseRestore = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var events = new List<string>();
+        var restoringStates = new List<bool>();
+
+        var restoreTask = QueueRestore.RestoreBackupAsync(
+            async onReplaced =>
+            {
+                events.Add("restore-start");
+                restoreStarted.TrySetResult();
+                await releaseRestore.Task;
+                onReplaced();
+                events.Add("restore-storage-done");
+            },
+            () =>
+            {
+                events.Add("restore-reload-done");
+                return Task.FromResult(new QueueRestoreResult(true, 2, 0, null));
+            },
+            gate,
+            restoring => restoringStates.Add(restoring));
+
+        await restoreStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        CollectionAssert.AreEqual(new[] { true }, restoringStates, "setRestoring(true) must fire before storage swap.");
+
+        var addTask = Task.Run(async () =>
+        {
+            await gate.WaitAsync();
+            try { events.Add("add-admitted"); }
+            finally { gate.Release(); }
+        });
+
+        await Task.Delay(50);
+        Assert.IsFalse(addTask.IsCompleted, "Additions must wait until restore finishes swapping and reloading the database.");
+
+        releaseRestore.TrySetResult();
+        var restoreResult = await restoreTask;
+        await addTask;
+        Assert.IsTrue(restoreResult.Succeeded);
+        CollectionAssert.AreEqual(new[] { true, false }, restoringStates);
+        CollectionAssert.AreEqual(new[] { "restore-start", "restore-storage-done", "restore-reload-done", "add-admitted" }, events);
+
+        // Incompatible SQLite backups (missing Items, missing Image/CreatedUtc, or missing Hash PK/UNIQUE) must be rejected
+        // BEFORE touching the live DB, while a valid zip with a leading folder entry succeeds and deletes stale -wal/-shm sidecars.
+        var tempDir = Path.Combine(Path.GetTempPath(), "opencode", "restore-schema-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            async Task<string> BuildZipAsync(string name, string sql, bool withLeadingFolder = false)
+            {
+                var dbPath = Path.Combine(tempDir, name + ".db");
+                var zipPath = Path.Combine(tempDir, name + ".zip");
+                await using (var conn = new SqliteConnection($"Data Source={dbPath}"))
+                {
+                    await conn.OpenAsync();
+                    using var cmd = conn.CreateCommand();
+                    cmd.CommandText = sql;
+                    await cmd.ExecuteNonQueryAsync();
+                }
+                SqliteConnection.ClearAllPools();
+                using var archive = ZipFile.Open(zipPath, ZipArchiveMode.Create);
+                if (withLeadingFolder) archive.CreateEntry("nested/");
+                archive.CreateEntryFromFile(dbPath, withLeadingFolder ? $"nested/{name}.db" : $"{name}.db");
+                return zipPath;
+            }
+
+            var liveDb = Path.Combine(tempDir, "live.db");
+            await using (var live = new SqliteConnection($"Data Source={liveDb}"))
+            {
+                await live.OpenAsync();
+                using var cmd = live.CreateCommand();
+                cmd.CommandText = "CREATE TABLE Items (Hash TEXT PRIMARY KEY, JsonText TEXT NOT NULL, Image BLOB, CreatedUtc TEXT NOT NULL); INSERT INTO Items VALUES ('keep', '{}', NULL, 'now');";
+                await cmd.ExecuteNonQueryAsync();
+            }
+            SqliteConnection.ClearAllPools();
+
+            var missingItemsZip = await BuildZipAsync("missing-items", "CREATE TABLE OtherTable (Id INTEGER PRIMARY KEY);");
+            var missingImageZip = await BuildZipAsync("missing-image", "CREATE TABLE Items (Hash TEXT PRIMARY KEY, JsonText TEXT NOT NULL, CreatedUtc TEXT NOT NULL);");
+            var missingCreatedZip = await BuildZipAsync("missing-created", "CREATE TABLE Items (Hash TEXT PRIMARY KEY, JsonText TEXT NOT NULL, Image BLOB);");
+            var missingUniqueHashZip = await BuildZipAsync("missing-unique", "CREATE TABLE Items (Hash TEXT NOT NULL, JsonText TEXT NOT NULL, Image BLOB, CreatedUtc TEXT NOT NULL);");
+            var exprUniqueZip = await BuildZipAsync("expr-unique", "CREATE TABLE Items (Hash TEXT NOT NULL, JsonText TEXT NOT NULL, Image BLOB, CreatedUtc TEXT NOT NULL); CREATE UNIQUE INDEX u ON Items(Hash, lower(JsonText));");
+            var nocaseUniqueZip = await BuildZipAsync("nocase-unique", "CREATE TABLE Items (Hash TEXT NOT NULL, JsonText TEXT NOT NULL, Image BLOB, CreatedUtc TEXT NOT NULL); CREATE UNIQUE INDEX u ON Items(Hash COLLATE NOCASE);");
+            var intPkZip = await BuildZipAsync("int-pk", "CREATE TABLE Items (Hash INTEGER PRIMARY KEY, JsonText TEXT NOT NULL, Image BLOB, CreatedUtc TEXT NOT NULL);");
+            var extraNotNullZip = await BuildZipAsync("extra-notnull", "CREATE TABLE Items (Hash TEXT PRIMARY KEY, JsonText TEXT NOT NULL, Image BLOB, CreatedUtc TEXT NOT NULL, Extra TEXT NOT NULL);");
+
+            await Assert.ThrowsExceptionAsync<SqliteException>(() => DatabaseService.RestoreFromZip(missingItemsZip, liveDb));
+            await Assert.ThrowsExceptionAsync<SqliteException>(() => DatabaseService.RestoreFromZip(missingImageZip, liveDb));
+            await Assert.ThrowsExceptionAsync<SqliteException>(() => DatabaseService.RestoreFromZip(missingCreatedZip, liveDb));
+            await Assert.ThrowsExceptionAsync<SqliteException>(() => DatabaseService.RestoreFromZip(missingUniqueHashZip, liveDb));
+            await Assert.ThrowsExceptionAsync<SqliteException>(() => DatabaseService.RestoreFromZip(exprUniqueZip, liveDb));
+            await Assert.ThrowsExceptionAsync<SqliteException>(() => DatabaseService.RestoreFromZip(nocaseUniqueZip, liveDb));
+            await Assert.ThrowsExceptionAsync<SqliteException>(() => DatabaseService.RestoreFromZip(intPkZip, liveDb));
+            await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => DatabaseService.RestoreFromZip(extraNotNullZip, liveDb));
+
+            // Live DB must still contain its original row completely untouched.
+            await using (var verify = new SqliteConnection($"Data Source={liveDb}"))
+            {
+                await verify.OpenAsync();
+                using var countCmd = verify.CreateCommand();
+                countCmd.CommandText = "SELECT COUNT(*) FROM Items WHERE Hash='keep';";
+                Assert.AreEqual(1L, await countCmd.ExecuteScalarAsync());
+            }
+            SqliteConnection.ClearAllPools();
+
+            // A valid backup in a zip with a leading folder entry succeeds and removes stale -wal/-shm sidecars.
+            await File.WriteAllBytesAsync(liveDb + "-wal", new byte[] { 1, 2, 3 });
+            await File.WriteAllBytesAsync(liveDb + "-shm", new byte[] { 4, 5, 6 });
+            var validNestedZip = await BuildZipAsync(
+                "valid-nested",
+                "CREATE TABLE Items (Hash TEXT PRIMARY KEY, JsonText TEXT NOT NULL, Image BLOB, CreatedUtc TEXT NOT NULL); INSERT INTO Items VALUES ('restored', '{}', NULL, 'now');",
+                withLeadingFolder: true);
+            await DatabaseService.RestoreFromZip(validNestedZip, liveDb);
+
+            Assert.IsFalse(File.Exists(liveDb + "-wal"), "RestoreFromZip must remove stale -wal sidecar.");
+            Assert.IsFalse(File.Exists(liveDb + "-shm"), "RestoreFromZip must remove stale -shm sidecar.");
+            await using (var verifyRestored = new SqliteConnection($"Data Source={liveDb}"))
+            {
+                await verifyRestored.OpenAsync();
+                using var countCmd = verifyRestored.CreateCommand();
+                countCmd.CommandText = "SELECT COUNT(*) FROM Items WHERE Hash='restored';";
+                Assert.AreEqual(1L, await countCmd.ExecuteScalarAsync());
+            }
+
+            // Malformed album TrackList or overflowing AlbumTracksCount must be skipped safely rather than crashing restore reload.
+            Assert.IsNull(QueueObject.ParseSaved("""{"Id":"1","Source":"qobuz","AlbumTracksCount":2,"TrackList":"bad"}"""));
+            Assert.IsNull(QueueObject.ParseSaved("""{"Id":"1","Source":"qobuz","AlbumTracksCount":999999999999999999}"""));
+
+            // RestoreBackupAsync distinguishes pre-swap failures from post-swap reopen/reload failures and clears stale state on post-swap failure.
+            var postSwapCleared = false;
+            var preSwapFailure = await QueueRestore.RestoreBackupAsync(
+                _ => throw new IOException("bad zip"),
+                () => Task.FromResult(new QueueRestoreResult(true, 0, 0, null)),
+                gate,
+                onPostSwapReloadFailed: () => postSwapCleared = true);
+            Assert.IsFalse(preSwapFailure.Succeeded);
+            Assert.IsFalse(preSwapFailure.StorageReplaced);
+            Assert.IsFalse(postSwapCleared);
+
+            var postSwapReopenFailure = await QueueRestore.RestoreBackupAsync(
+                onReplaced =>
+                {
+                    onReplaced();
+                    throw new IOException("InitDatabase failed after swap");
+                },
+                () => Task.FromResult(new QueueRestoreResult(true, 0, 0, null)),
+                gate,
+                onPostSwapReloadFailed: () => postSwapCleared = true);
+            Assert.IsFalse(postSwapReopenFailure.Succeeded);
+            Assert.IsTrue(postSwapReopenFailure.StorageReplaced);
+            Assert.IsTrue(postSwapCleared);
+
+            postSwapCleared = false;
+            var postSwapFailure = await QueueRestore.RestoreBackupAsync(
+                onReplaced =>
+                {
+                    onReplaced();
+                    return Task.CompletedTask;
+                },
+                () => throw new InvalidOperationException("reload failed"),
+                gate,
+                onPostSwapReloadFailed: () => postSwapCleared = true);
+            Assert.IsFalse(postSwapFailure.Succeeded);
+            Assert.IsTrue(postSwapFailure.StorageReplaced);
+            Assert.IsTrue(postSwapCleared);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task FailedAlbumReplacementSqliteWriteLeavesSourceFilterCountersAndKeysUntouched()
+    {
+        var album = new QueueObject(new AlbumSearchObject { Source = SourceIds.Qobuz, Id = "alb-1", Title = "Album", TracksCount = 2, QueueCounter = 0 });
+        var trailing = new QueueObject(new SongSearchObject { Source = SourceIds.Qobuz, Id = "trk-after", Title = "After", QueueCounter = 1 });
+        var expanded = new[]
+        {
+            new QueueObject(new SongSearchObject { Source = SourceIds.Qobuz, Id = "t1", Title = "Track 1", QueueCounter = 0 }),
+            new QueueObject(new SongSearchObject { Source = SourceIds.Qobuz, Id = "t2", Title = "Track 2", QueueCounter = 1 }),
+        };
+
+        var queue = new ObservableCollection<QueueObject> { album, trailing };
+        var keys = queue.Select(QueueTrackReplacement.KeyOf).ToHashSet();
+        using var view = new QueueFilterView(queue, From(SourceIds.Qobuz));
+        using var gate = new SemaphoreSlim(1, 1);
+        var counterShiftCalls = 0;
+
+        await using var connection = new SqliteConnection("Data Source=:memory:");
+        await connection.OpenAsync();
+        using (var create = connection.CreateCommand())
+        {
+            create.CommandText = "CREATE TABLE Items (Hash TEXT PRIMARY KEY, JsonText TEXT NOT NULL, Image BLOB, CreatedUtc TEXT NOT NULL);";
+            await create.ExecuteNonQueryAsync();
+        }
+        await QueueItemPersistence.SaveMetadataAsync(connection, QueueTrackReplacement.KeyOf(album), album.ToString());
+        await QueueItemPersistence.SaveMetadataAsync(connection, QueueTrackReplacement.KeyOf(trailing), trailing.ToString());
+        using (var trigger = connection.CreateCommand())
+        {
+            trigger.CommandText = "CREATE TRIGGER abort_album_delete BEFORE DELETE ON Items BEGIN SELECT RAISE(ABORT, 'disk full'); END;";
+            await trigger.ExecuteNonQueryAsync();
+        }
+
+        await Assert.ThrowsExceptionAsync<SqliteException>(() =>
+            QueueAlbumExpansion.ApplyReplacementAsync(
+                queue, keys, album, expanded,
+                (albumHash, pos, shift, rows) => QueueItemPersistence.ReplaceAlbumAsync(connection, albumHash, pos, shift, rows),
+                gate,
+                (_, _) => counterShiftCalls++));
+
+        Assert.AreEqual(0, counterShiftCalls, "Detached rollback counters must not shift if SQLite rolls back.");
+        CollectionAssert.AreEqual(new[] { album, trailing }, queue.ToArray());
+        CollectionAssert.AreEqual(new[] { "Album", "After" }, Titles(view));
+        Assert.AreEqual(1, trailing.QueueCounter);
+        CollectionAssert.AreEquivalent(new[] { QueueTrackReplacement.KeyOf(album), QueueTrackReplacement.KeyOf(trailing) }, keys.ToArray());
+    }
+
+    [TestMethod]
+    public void PinAndShowIgnoresDetachedRowsAndSourceMoveKeepsVisibleOrderAndPinnedRows()
+    {
+        var a = Row("Alpha", SourceIds.Qobuz);
+        var b = Row("Beta", SourceIds.Spotify);
+        var c = Row("Gamma", SourceIds.Qobuz);
+        var detached = Row("Detached", SourceIds.Deezer);
+        var queue = new ObservableCollection<QueueObject> { a, b, c };
+        using var view = new QueueFilterView(queue, From(SourceIds.Qobuz));
+
+        view.Pinned = true;
+        view.PinAndShow(detached);
+        CollectionAssert.AreEqual(new[] { "Alpha", "Gamma" }, Titles(view));
+        queue.Add(detached);
+        Assert.IsFalse(view.IsShown(detached), "PinAndShow on a detached row must not leave it pinned for later additions.");
+
+        view.PinAndShow(b);
+        CollectionAssert.AreEqual(new[] { "Alpha", "Beta", "Gamma" }, Titles(view));
+
+        // Moving a row while pinned must emit a single Move event and reorder Visible without clearing pinned rows.
+        var actions = new List<System.Collections.Specialized.NotifyCollectionChangedAction>();
+        ((System.Collections.Specialized.INotifyCollectionChanged)view.Visible).CollectionChanged += (_, e) => actions.Add(e.Action);
+        queue.Move(2, 0); // Gamma moves before Alpha
+        CollectionAssert.AreEqual(new[] { "Gamma", "Alpha", "Beta" }, Titles(view));
+        CollectionAssert.AreEqual(new[] { System.Collections.Specialized.NotifyCollectionChangedAction.Move }, actions);
+    }
+
+    [TestMethod]
+    public async Task CreateBackupAtPathDrainsPendingMetadataWriteEvenAfterEarlierWriteFailure()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "opencode", "backup;drain-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        var dbPath = Path.Combine(tempDir, "source.db");
+        var zipPath = Path.Combine(tempDir, "export.zip");
+        var bystanderDb = Path.Combine(tempDir, "export.db");
+        var restoredPath = Path.Combine(tempDir, "restored.db");
+        await File.WriteAllTextAsync(bystanderDb, "do-not-overwrite-or-delete");
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        await using var writerConn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = dbPath }.ToString());
+        await writerConn.OpenAsync();
+        using (var init = writerConn.CreateCommand())
+        {
+            init.CommandText = "PRAGMA journal_mode = WAL; CREATE TABLE Items (Hash TEXT PRIMARY KEY, JsonText TEXT NOT NULL, Image BLOB, CreatedUtc TEXT NOT NULL);";
+            await init.ExecuteNonQueryAsync();
+        }
+
+        var persistence = new AsyncPersistenceQueue<Func<Task>>(work => work());
+        try
+        {
+            // Simulate one earlier failed write to confirm backup DrainAsync is not permanently poisoned by FlushAsync's latch.
+            await Assert.ThrowsExceptionAsync<InvalidOperationException>(() =>
+                persistence.EnqueueAsync(() => Task.FromResult<Func<Task>>(() => throw new InvalidOperationException("earlier failure"))));
+
+            var writeTask = persistence.EnqueueAsync(() => Task.FromResult<Func<Task>>(async () =>
+            {
+                started.TrySetResult();
+                await release.Task;
+                await QueueItemPersistence.SaveMetadataAsync(writerConn, "flushed-key", """{"Id":"1","Source":"qobuz","Title":"Flushed"}""");
+            }));
+
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var backupTask = DatabaseService.CreateBackupAtPathAsync(dbPath, zipPath, () => persistence.DrainAsync());
+            Assert.IsFalse(backupTask.IsCompleted, "Backup must wait for the pending write to drain before snapshotting SQLite.");
+
+            release.TrySetResult();
+            await backupTask;
+            await writeTask;
+
+            // Pre-existing <zipBaseName>.db in the destination directory must never be touched or deleted.
+            Assert.AreEqual("do-not-overwrite-or-delete", await File.ReadAllTextAsync(bystanderDb));
+
+            // Verify the exported zip actually contains the pending row that drained before backup read SQLite.
+            await DatabaseService.RestoreFromZip(zipPath, restoredPath);
+            await using var verify = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = restoredPath }.ToString());
+            await verify.OpenAsync();
+            using var cmd = verify.CreateCommand();
+            cmd.CommandText = "SELECT COUNT(*) FROM Items WHERE Hash='flushed-key';";
+            Assert.AreEqual(1L, await cmd.ExecuteScalarAsync());
+        }
+        finally
+        {
+            await persistence.CompleteAsync();
+            await writerConn.CloseAsync();
+            SqliteConnection.ClearAllPools();
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
     }
 }

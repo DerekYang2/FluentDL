@@ -795,6 +795,7 @@
         <!--  Content Dialog for restoring queue  -->
         <ContentDialog
             x:Name="RestoreQueueDialog"
+            Closing="RestoreQueueDialog_Closing"
             IsPrimaryButtonEnabled="True"
             IsSecondaryButtonEnabled="True"
             PrimaryButtonClick="RestoreQueueDialog_OnPrimaryButtonClick"

@@ -15,7 +15,7 @@ internal static class QueueConversionRollback
     internal abstract record RollbackPlan(
         ConversionResultEntry Entry,
         bool TargetRolledBack,
-        string? RemovedHash,
+        IReadOnlyList<string> RemovedHashes,
         IReadOnlyList<(string Hash, string Json)> Upserts,
         IReadOnlyList<SnapshotItem> ExpectedSnapshot)
     {
@@ -23,15 +23,16 @@ internal static class QueueConversionRollback
             ConversionResultEntry Entry,
             IReadOnlyList<SnapshotItem> ExpectedSnapshot,
             string FailureReason)
-            : RollbackPlan(Entry, Entry.IsRolledBack, null, Array.Empty<(string, string)>(), ExpectedSnapshot);
+            : RollbackPlan(Entry, Entry.IsRolledBack, Array.Empty<string>(), Array.Empty<(string, string)>(), ExpectedSnapshot);
 
         internal sealed record Insert(
             ConversionResultEntry Entry,
             QueueObject Row,
             int Counter,
+            string InsertHash,
             IReadOnlyList<(string Hash, string Json)> Upserts,
             IReadOnlyList<SnapshotItem> ExpectedSnapshot)
-            : RollbackPlan(Entry, true, null, Upserts, ExpectedSnapshot);
+            : RollbackPlan(Entry, true, Array.Empty<string>(), Upserts, ExpectedSnapshot);
 
         internal sealed record Replace(
             ConversionResultEntry Entry,
@@ -39,10 +40,10 @@ internal static class QueueConversionRollback
             QueueTrackReplacement.PlanResult ReplacePlan,
             QueueObject ReplacementRow,
             int? ReplacementCounter,
-            string? RemovedHash,
+            IReadOnlyList<string> RemovedHashes,
             IReadOnlyList<(string Hash, string Json)> Upserts,
             IReadOnlyList<SnapshotItem> ExpectedSnapshot)
-            : RollbackPlan(Entry, TargetRolledBack, RemovedHash, Upserts, ExpectedSnapshot);
+            : RollbackPlan(Entry, TargetRolledBack, RemovedHashes, Upserts, ExpectedSnapshot);
 
         internal sealed record ReplaceAndHandoff(
             ConversionResultEntry Entry,
@@ -52,9 +53,11 @@ internal static class QueueConversionRollback
             QueueObject HandoffRow,
             QueueConversionStatus HandoffStatus,
             int HandoffCounter,
+            string HandoffHash,
+            IReadOnlyList<string> RemovedHashes,
             IReadOnlyList<(string Hash, string Json)> Upserts,
             IReadOnlyList<SnapshotItem> ExpectedSnapshot)
-            : RollbackPlan(Entry, true, null, Upserts, ExpectedSnapshot);
+            : RollbackPlan(Entry, true, RemovedHashes, Upserts, ExpectedSnapshot);
     }
 
     /// <summary>
@@ -66,10 +69,11 @@ internal static class QueueConversionRollback
         ISet<string> keys,
         ConversionResultEntry entry,
         IReadOnlyList<ConversionResultEntry> allEntries,
-        Func<string?, IReadOnlyList<(string Hash, string Json)>, Task> persistAsync,
+        Func<IReadOnlyList<string>, IReadOnlyList<(string Hash, string Json)>, Task> persistAsync,
         SemaphoreSlim gate,
         Func<bool>? isClosing = null,
-        Func<bool>? isBulkAdding = null)
+        Func<bool>? isBulkAdding = null,
+        Func<QueueObject, bool>? isProtectedHidden = null)
     {
         if ((isClosing?.Invoke() ?? false) || !entry.CanRollback)
             return (false, "This row cannot be rolled back.");
@@ -83,11 +87,11 @@ internal static class QueueConversionRollback
             if (isBulkAdding?.Invoke() ?? false)
                 return (false, "Wait for tracks to finish being added to the queue.");
 
-            var plan = Prepare(rows, keys, entry, allEntries);
+            var plan = Prepare(rows, keys, entry, allEntries, isProtectedHidden);
             if (plan is RollbackPlan.NoOp noOp)
                 return (false, noOp.FailureReason);
 
-            await persistAsync(plan.RemovedHash, plan.Upserts);
+            await persistAsync(plan.RemovedHashes, plan.Upserts);
             if (isClosing?.Invoke() ?? false) return (false, null);
 
             return (Commit(rows, keys, plan, allEntries), null);
@@ -103,7 +107,8 @@ internal static class QueueConversionRollback
         IList<QueueObject> rows,
         ISet<string> keys,
         ConversionResultEntry entry,
-        IReadOnlyList<ConversionResultEntry>? allEntries = null)
+        IReadOnlyList<ConversionResultEntry>? allEntries = null,
+        Func<QueueObject, bool>? isProtectedHidden = null)
     {
         var snapshot = CaptureSnapshot(rows);
         if (!entry.CanRollback || entry.BeforeItem is not { } before || entry.AfterQueueRow is not { } after)
@@ -111,7 +116,7 @@ internal static class QueueConversionRollback
 
         var entries = allEntries ?? new[] { entry };
         return entry.IsRolledBack
-            ? PrepareRedo(rows, entry, before, after, entries, snapshot)
+            ? PrepareRedo(rows, entry, before, after, entries, snapshot, isProtectedHidden)
             : PrepareRollback(rows, keys, entry, before, after, entries, snapshot);
     }
 
@@ -135,13 +140,49 @@ internal static class QueueConversionRollback
                 insert.Row.ConversionStatus = QueueConversionStatus.None;
                 insert.Row.ResultString = null;
                 insert.Row.QueueCounter = insert.Counter;
+                insert.Row.PersistedHash = insert.InsertHash;
                 keys.Add(QueueTrackReplacement.KeyOf(insert.Row));
                 rows.Insert(InsertionIndex(rows, insert.Row), insert.Row);
+                var insertEntries = allEntries ?? new[] { plan.Entry };
+                if (plan.Entry.ActiveDisplacedRows.Count > 0 && plan.Entry.AfterQueueRow is { } insertAfter)
+                {
+                    var targetKey = QueueTrackReplacement.KeyOf(insertAfter);
+                    var liveOwner = insertEntries.FirstOrDefault(other =>
+                        !ReferenceEquals(other, plan.Entry)
+                        && !other.IsRolledBack
+                        && !other.AfterRowRemovedByUser
+                        && other.AfterQueueRow is { } otherAfter
+                        && QueueTrackReplacement.KeyOf(otherAfter) == targetKey
+                        && rows.Any(r => ReferenceEquals(r, otherAfter)));
+                    if (liveOwner != null)
+                        TransferDisplacedRows(plan.Entry, liveOwner);
+                }
+                plan.Entry.ActiveDisplacedRows.Clear();
+                plan.Entry.AfterRowRemovedByUser = false;
                 plan.Entry.IsRolledBack = true;
                 break;
 
             case RollbackPlan.Replace replace:
                 ApplyReplacement(rows, keys, replace.ReplacePlan, replace.ReplacementRow, replace.ReplacementCounter, replace.TargetRolledBack, replace.Entry);
+                replace.Entry.ActiveDisplacedRows.Clear();
+                if (!replace.TargetRolledBack)
+                {
+                    // Record rows displaced during this Redo and inherit any displaced pre-existing rows owned by displaced conversion entries.
+                    var replaceEntries = allEntries ?? new[] { plan.Entry };
+                    foreach (var displaced in replace.ReplacePlan.DisplacedRows)
+                    {
+                        if (!replace.Entry.ActiveDisplacedRows.Any(existing => ReferenceEquals(existing, displaced)))
+                            replace.Entry.ActiveDisplacedRows.Add(displaced);
+                        foreach (var other in replaceEntries)
+                        {
+                            if (ReferenceEquals(other, replace.Entry) || !ReferenceEquals(other.AfterQueueRow, displaced))
+                                continue;
+                            TransferDisplacedRows(other, replace.Entry, excludeRow: replace.ReplacementRow);
+                            other.ActiveDisplacedRows.Clear();
+                        }
+                    }
+                }
+                replace.Entry.AfterRowRemovedByUser = false;
                 plan.Entry.IsRolledBack = replace.TargetRolledBack;
                 break;
 
@@ -149,8 +190,21 @@ internal static class QueueConversionRollback
                 ApplyReplacement(rows, keys, handoff.ReplacePlan, handoff.ReplacementRow, handoff.ReplacementCounter, targetRolledBack: true, handoff.Entry);
                 handoff.HandoffRow.ConversionStatus = handoff.HandoffStatus;
                 handoff.HandoffRow.QueueCounter = handoff.HandoffCounter;
+                handoff.HandoffRow.PersistedHash = handoff.HandoffHash;
                 keys.Add(QueueTrackReplacement.KeyOf(handoff.HandoffRow));
                 rows.Insert(InsertionIndex(rows, handoff.HandoffRow), handoff.HandoffRow);
+                var entriesList = allEntries ?? new[] { plan.Entry };
+                // When handing off to another conversion entry's AfterQueueRow, transfer any remaining displaced rows to it
+                // so undoing all conversions in any order never drops a displaced pre-existing track.
+                var inheritingEntry = entriesList.FirstOrDefault(item =>
+                    !ReferenceEquals(item, plan.Entry) && ReferenceEquals(item.AfterQueueRow, handoff.HandoffRow));
+                if (inheritingEntry != null)
+                    TransferDisplacedRows(plan.Entry, inheritingEntry, excludeRow: handoff.HandoffRow);
+                // The handed-off row is live in the queue again, so remove it from active displacement lists.
+                foreach (var item in entriesList)
+                    item.ActiveDisplacedRows.RemoveAll(row => ReferenceEquals(row, handoff.HandoffRow));
+                plan.Entry.ActiveDisplacedRows.Clear();
+                plan.Entry.AfterRowRemovedByUser = false;
                 plan.Entry.IsRolledBack = true;
                 break;
 
@@ -160,6 +214,45 @@ internal static class QueueConversionRollback
 
         SyncMergedFlags(rows, keys, allEntries ?? new[] { plan.Entry });
         return true;
+    }
+
+    private static void TransferDisplacedRows(
+        ConversionResultEntry from,
+        ConversionResultEntry to,
+        QueueObject? excludeRow = null)
+    {
+        foreach (var displaced in from.ActiveDisplacedRows)
+        {
+            if ((excludeRow != null && ReferenceEquals(displaced, excludeRow))
+                || to.ActiveDisplacedRows.Any(existing => ReferenceEquals(existing, displaced)))
+                continue;
+            to.ActiveDisplacedRows.Add(displaced);
+        }
+    }
+
+    /// <summary>
+    /// Reconciles rollback tracking when the user explicitly removes rows from the live queue so later Undo/Redo
+    /// steps never resurrect deleted converted or displaced tracks.
+    /// </summary>
+    internal static void OnRowsRemovedFromQueue(
+        IEnumerable<ConversionResultEntry> entries,
+        IEnumerable<QueueObject> removedRows)
+    {
+        var removed = new HashSet<QueueObject>(removedRows, ReferenceEqualityComparer.Instance);
+        if (removed.Count == 0) return;
+        var removedKeys = new HashSet<string>(removed.Select(QueueTrackReplacement.KeyOf), StringComparer.Ordinal);
+        foreach (var entry in entries)
+        {
+            entry.ActiveDisplacedRows.RemoveAll(removed.Contains);
+            if (entry.IsRolledBack || entry.AfterQueueRow == null) continue;
+            if (removed.Contains(entry.AfterQueueRow)
+                || (entry.InitialRetainedRow != null && removed.Contains(entry.InitialRetainedRow))
+                || removedKeys.Contains(QueueTrackReplacement.KeyOf(entry.AfterQueueRow)))
+            {
+                entry.ActiveDisplacedRows.Clear();
+                entry.AfterRowRemovedByUser = true;
+            }
+        }
     }
 
     /// <summary>Reconciles <see cref="ConversionResultEntry.MergedWithExisting"/> against the live queue in O(N).</summary>
@@ -203,7 +296,13 @@ internal static class QueueConversionRollback
 
             var (adoptedCounter, savedJson) = PrepareReplacementPayload(rows, replacePlan, before);
             var afterKey = QueueTrackReplacement.KeyOf(after);
-            if (replacePlan.RemovedHash == afterKey)
+            var displacedSet = replacePlan.DisplacedRows.Count == 0
+                ? null
+                : new HashSet<QueueObject>(replacePlan.DisplacedRows, ReferenceEqualityComparer.Instance);
+            var afterKeyVacated = afterKey != beforeKey
+                && !rows.Where((r, i) => i != afterIndex && (displacedSet == null || !displacedSet.Contains(r)))
+                    .Any(r => QueueTrackReplacement.KeyOf(r) == afterKey);
+            if (afterKeyVacated)
             {
                 var handoff = FindHandoffOwner(rows, allEntries, entry, afterKey);
                 if (handoff != null)
@@ -211,6 +310,11 @@ internal static class QueueConversionRollback
                     var remainingCounters = CountersAfterReplace(rows, replacePlan, adoptedCounter);
                     var handoffCounter = ResolveInsertCounter(remainingCounters, handoff.Value.Row.QueueCounter);
                     var handoffJson = QueueTrackReplacement.SerializeWithCounter(handoff.Value.Row, handoffCounter);
+                    var handoffHash = QueueTrackReplacement.ResolveStorageHash(
+                        rows,
+                        afterKey,
+                        replacePlan.DisplacedRows.Append(after),
+                        new HashSet<string>(StringComparer.Ordinal) { replacePlan.SavedHash });
                     return new RollbackPlan.ReplaceAndHandoff(
                         entry,
                         replacePlan,
@@ -219,7 +323,9 @@ internal static class QueueConversionRollback
                         handoff.Value.Row,
                         handoff.Value.Status,
                         handoffCounter,
-                        new[] { (replacePlan.SavedHash, savedJson), (afterKey, handoffJson) },
+                        handoffHash,
+                        replacePlan.RemovedHashes,
+                        new[] { (replacePlan.SavedHash, savedJson), (handoffHash, handoffJson) },
                         snapshot);
                 }
             }
@@ -230,7 +336,7 @@ internal static class QueueConversionRollback
                 replacePlan,
                 before,
                 adoptedCounter,
-                replacePlan.RemovedHash,
+                replacePlan.RemovedHashes,
                 new[] { (replacePlan.SavedHash, savedJson) },
                 snapshot);
         }
@@ -240,11 +346,13 @@ internal static class QueueConversionRollback
 
         var insertCounter = ResolveInsertCounter(rows.Select(row => row.QueueCounter), before.QueueCounter);
         var insertJson = QueueTrackReplacement.SerializeWithCounter(before, insertCounter);
+        var insertHash = QueueTrackReplacement.ResolveStorageHash(rows, beforeKey);
         return new RollbackPlan.Insert(
             entry,
             before,
             insertCounter,
-            new[] { (beforeKey, insertJson) },
+            insertHash,
+            new[] { (insertHash, insertJson) },
             snapshot);
     }
 
@@ -254,7 +362,8 @@ internal static class QueueConversionRollback
         QueueObject before,
         QueueObject after,
         IReadOnlyList<ConversionResultEntry> allEntries,
-        SnapshotItem[] snapshot)
+        SnapshotItem[] snapshot,
+        Func<QueueObject, bool>? isProtectedHidden)
     {
         var beforeIndex = FindRowByReference(rows, before);
         if (beforeIndex < 0)
@@ -269,19 +378,35 @@ internal static class QueueConversionRollback
                 return new RollbackPlan.NoOp(entry, snapshot, "Converted track is already in the queue.");
         }
 
-        var replacePlan = QueueTrackReplacement.Plan(rows, beforeIndex, after);
+        Func<QueueObject, bool>? effectiveProtectedHidden = (isProtectedHidden != null || entry.InitialRetainedRow != null)
+            ? row => ReferenceEquals(row, entry.InitialRetainedRow) || (isProtectedHidden?.Invoke(row) ?? false)
+            : null;
+        var replacePlan = QueueTrackReplacement.Plan(rows, beforeIndex, after, effectiveProtectedHidden);
         if (replacePlan == null)
             return new RollbackPlan.NoOp(entry, snapshot, "Could not update this track in the queue.");
 
-        var (adoptedCounter, savedJson) = PrepareReplacementPayload(rows, replacePlan, after);
+        IReadOnlyList<(string Hash, string Json)> upserts;
+        int? adoptedCounter;
+        if (replacePlan.KeepRetainedUntouched)
+        {
+            adoptedCounter = replacePlan.Retained.QueueCounter;
+            upserts = Array.Empty<(string, string)>();
+        }
+        else
+        {
+            string savedJson;
+            (adoptedCounter, savedJson) = PrepareReplacementPayload(rows, replacePlan, after);
+            upserts = new[] { (replacePlan.SavedHash, savedJson) };
+        }
+
         return new RollbackPlan.Replace(
             entry,
             TargetRolledBack: false,
             replacePlan,
             after,
             adoptedCounter,
-            replacePlan.RemovedHash,
-            new[] { (replacePlan.SavedHash, savedJson) },
+            replacePlan.RemovedHashes,
+            upserts,
             snapshot);
     }
 
@@ -308,18 +433,24 @@ internal static class QueueConversionRollback
         bool targetRolledBack,
         ConversionResultEntry entry)
     {
-        if (targetRolledBack)
-        {
-            replacement.ConversionStatus = QueueConversionStatus.None;
-            replacement.ResultString = null;
-        }
-        else
-        {
-            replacement.ConversionStatus = QueueObject.ToConversionStatus(entry.Level);
-        }
-
         if (replacePlan.KeepIndex == replacePlan.ReplacedIndex)
+        {
+            if (targetRolledBack)
+            {
+                replacement.ConversionStatus = QueueConversionStatus.None;
+                replacement.ResultString = null;
+            }
+            else
+            {
+                replacement.ConversionStatus = QueueObject.ToConversionStatus(entry.Level);
+            }
             replacement.QueueCounter = replacementCounter;
+            replacement.PersistedHash = replacePlan.SavedHash;
+        }
+        else if (!replacePlan.KeepRetainedUntouched)
+        {
+            replacePlan.Retained.PersistedHash = replacePlan.SavedHash;
+        }
 
         QueueTrackReplacement.ApplyPlan(rows, keys, replacePlan, replacement);
     }
@@ -331,7 +462,7 @@ internal static class QueueConversionRollback
         {
             if (item.AfterQueueRow != null) known.Add(item.AfterQueueRow);
             if (item.InitialRetainedRow != null) known.Add(item.InitialRetainedRow);
-            foreach (var displaced in item.DisplacedRows) known.Add(displaced);
+            foreach (var displaced in item.InitialDisplacedRows) known.Add(displaced);
         }
         return known;
     }
@@ -365,11 +496,12 @@ internal static class QueueConversionRollback
             }
         }
 
-        // Pre-existing targets that were displaced when an earlier conversion collided with them survive Undo.
+        // Pre-existing targets that are currently displaced by an active (non-rolled-back) conversion survive Undo.
         var seenDisplaced = new HashSet<QueueObject>(ReferenceEqualityComparer.Instance);
         foreach (var item in allEntries)
         {
-            foreach (var displaced in item.DisplacedRows)
+            if (item.IsRolledBack) continue;
+            foreach (var displaced in item.ActiveDisplacedRows)
             {
                 if (!seenDisplaced.Add(displaced) || liveRows.Contains(displaced) || conversionRows.Contains(displaced))
                     continue;
@@ -381,7 +513,7 @@ internal static class QueueConversionRollback
         // Other still-applied conversions targeting the same output key inherit ownership when the owner rolls back.
         foreach (var other in allEntries)
         {
-            if (ReferenceEquals(other, rollingBack) || !other.CanRollback || other.IsRolledBack) continue;
+            if (ReferenceEquals(other, rollingBack) || !other.CanRollback || other.IsRolledBack || other.AfterRowRemovedByUser) continue;
             if (other.AfterQueueRow is not { } otherAfter || liveRows.Contains(otherAfter)) continue;
             if (QueueTrackReplacement.KeyOf(otherAfter) == targetKey)
                 Consider(otherAfter, QueueObject.ToConversionStatus(other.Level), isPreExisting: false, other.Order);

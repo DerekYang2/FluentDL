@@ -160,6 +160,13 @@ public class TextNormalizationTests
     {
         Assert.AreEqual(expected, TextNormalization.RemoveAccentsAndSymbols(text));
     }
+    [TestMethod]
+    public void NormalizeSearchText_FoldsGreekFinalSigmaInBothDirections()
+    {
+        var upper = TextNormalization.NormalizeSearchText("\u039A\u039F\u03A3\u039C\u039F\u03A3"); // ΚΟΣΜΟΣ
+        var lower = TextNormalization.NormalizeSearchText("\u03BA\u03CC\u03C3\u03BC\u03BF\u03C2"); // κόσμος
+        Assert.AreEqual(upper, lower);
+    }
 }
 
 [TestClass]

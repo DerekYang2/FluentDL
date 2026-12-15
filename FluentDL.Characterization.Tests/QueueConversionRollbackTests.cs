@@ -25,7 +25,7 @@ public class QueueConversionRollbackTests
             await create.ExecuteNonQueryAsync();
         }
         foreach (var row in rows)
-            await QueueItemPersistence.SaveMetadataAsync(connection, QueueTrackReplacement.KeyOf(row), row.ToString());
+            await QueueItemPersistence.SaveMetadataAsync(connection, QueueTrackReplacement.StorageHashOf(row), row.ToString());
         return connection;
     }
 
@@ -46,11 +46,8 @@ public class QueueConversionRollbackTests
             .ToList();
     }
 
-    private static Func<string?, IReadOnlyList<(string Hash, string Json)>, Task> PersistBatchTo(SqliteConnection connection) =>
-        (removedHash, upserts) => QueueItemPersistence.ApplyBatchAsync(connection, removedHash, upserts);
-
-    private static Func<string?, string, string, Task> PersistReplaceTo(SqliteConnection connection) =>
-        (removedHash, hash, json) => QueueItemPersistence.ReplaceAsync(connection, removedHash, hash, json);
+    private static Func<IReadOnlyList<string>, IReadOnlyList<(string Hash, string Json)>, Task> PersistBatchTo(SqliteConnection connection) =>
+        (removedHashes, upserts) => QueueItemPersistence.ApplyBatchAsync(connection, removedHashes, upserts);
 
     private static Task<(bool Succeeded, string? ErrorMessage)> ToggleAsync(
         IList<QueueObject> queue,
@@ -59,9 +56,10 @@ public class QueueConversionRollbackTests
         IReadOnlyList<ConversionResultEntry> allEntries,
         SqliteConnection connection,
         SemaphoreSlim? gate = null,
-        Func<bool>? isBulkAdding = null) =>
+        Func<bool>? isBulkAdding = null,
+        Func<QueueObject, bool>? isProtectedHidden = null) =>
         QueueConversionRollback.ToggleAsync(
-            queue, keys, entry, allEntries, PersistBatchTo(connection), gate ?? new SemaphoreSlim(1, 1), isBulkAdding: isBulkAdding);
+            queue, keys, entry, allEntries, PersistBatchTo(connection), gate ?? new SemaphoreSlim(1, 1), isBulkAdding: isBulkAdding, isProtectedHidden: isProtectedHidden);
 
     [TestMethod]
     public async Task OnlineConversionRollbackAndRedoRestoreExactPositionKeysStatusAndStorage()
@@ -136,7 +134,7 @@ public class QueueConversionRollbackTests
         await using var connection = await CreateDatabaseAsync(queue);
 
         var created = Row(SourceIds.Spotify, "sp-target", "Converted", counter: original.QueueCounter!.Value);
-        var replacement = await QueueTrackReplacement.ReplaceAsync(queue, keys, original, created, PersistReplaceTo(connection), gate);
+        var replacement = await QueueTrackReplacement.ReplaceAsync(queue, keys, original, created, PersistBatchTo(connection), gate);
         Assert.IsNotNull(replacement);
         var merged = !ReferenceEquals(replacement.Row, created);
         if (!merged) created.ConversionStatus = QueueConversionStatus.Success;
@@ -246,7 +244,7 @@ public class QueueConversionRollbackTests
         if (laterFinishesFirst) Array.Reverse(steps);
         foreach (var step in steps)
         {
-            var result = await QueueTrackReplacement.ReplaceAsync(queue, keys, step.Before, step.Created, PersistReplaceTo(connection), gate);
+            var result = await QueueTrackReplacement.ReplaceAsync(queue, keys, step.Before, step.Created, PersistBatchTo(connection), gate);
             Assert.IsNotNull(result);
             var merged = !ReferenceEquals(result.Row, step.Created);
             if (!merged) step.Created.ConversionStatus = QueueObject.ToConversionStatus(step.Level);
@@ -355,7 +353,7 @@ public class QueueConversionRollbackTests
         }
 
         await Assert.ThrowsExceptionAsync<SqliteException>(() =>
-            QueueTrackReplacement.ReplaceAsync(forwardQueue, forwardKeys, original, converted, PersistReplaceTo(forwardDb), gate));
+            QueueTrackReplacement.ReplaceAsync(forwardQueue, forwardKeys, original, converted, PersistBatchTo(forwardDb), gate));
 
         Assert.AreSame(original, forwardQueue[0]);
         CollectionAssert.AreEquivalent(new[] { QueueTrackReplacement.KeyOf(original) }, forwardKeys.ToArray());
@@ -453,7 +451,7 @@ public class QueueConversionRollbackTests
         Assert.IsFalse(secondRollback.Succeeded);
         StringAssert.Contains(secondRollback.ErrorMessage, "already in progress");
 
-        var concurrentReplace = QueueTrackReplacement.ReplaceAsync(queue, keys, row2, row2New, PersistReplaceTo(connection), gate);
+        var concurrentReplace = QueueTrackReplacement.ReplaceAsync(queue, keys, row2, row2New, PersistBatchTo(connection), gate);
         Assert.IsFalse(concurrentReplace.IsCompleted, "Unrelated queue mutation must wait until rollback commits.");
 
         allowPersistToFinish.TrySetResult();
@@ -511,5 +509,405 @@ public class QueueConversionRollbackTests
         Assert.AreEqual(520d, QueuePage.ComputeConversionDialogWidth(1400, hasComparisons: false));
         Assert.AreEqual(264d, QueuePage.ComputeConversionDialogWidth(360, hasComparisons: true));
         Assert.AreEqual(880d, QueuePage.ComputeConversionDialogWidth(0, hasComparisons: true));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task FilteredConversionProtectsHiddenPreExistingTargetInBothOrdersAndPinsMergedRow(bool hiddenFirst)
+    {
+        var shownQobuz1 = Row(SourceIds.Qobuz, "qb-1", "Qobuz Original 1", counter: hiddenFirst ? 4 : 1);
+        var shownQobuz2 = Row(SourceIds.Qobuz, "qb-2", "Qobuz Original 2", counter: hiddenFirst ? 5 : 2);
+        var hiddenSpotify = Row(SourceIds.Spotify, "sp-target", "Pre-existing Hidden Metadata", counter: hiddenFirst ? 1 : 4);
+        hiddenSpotify.ConversionStatus = QueueConversionStatus.Warning;
+
+        var queue = hiddenFirst
+            ? new ObservableCollection<QueueObject> { hiddenSpotify, shownQobuz1, shownQobuz2 }
+            : new ObservableCollection<QueueObject> { shownQobuz1, shownQobuz2, hiddenSpotify };
+        var keys = queue.Select(QueueTrackReplacement.KeyOf).ToHashSet();
+        using var gate = new SemaphoreSlim(1, 1);
+        await using var connection = await CreateDatabaseAsync(queue);
+        using var filterView = new QueueFilterView(queue, new QueueFilter("", new[] { SourceIds.Qobuz }));
+        var protectedHiddenRows = new HashSet<QueueObject>(queue.Where(row => !filterView.IsShown(row)), ReferenceEqualityComparer.Instance);
+        Func<QueueObject, bool> isProtectedHidden = row => protectedHiddenRows.Contains(row) || !filterView.IsShown(row);
+        filterView.Pinned = true;
+        CollectionAssert.AreEqual(new[] { shownQobuz1, shownQobuz2 }, filterView.Visible.ToArray());
+
+        var created1 = Row(SourceIds.Spotify, "sp-target", "Converted Metadata 1", counter: shownQobuz1.QueueCounter!.Value);
+        var replacement1 = await QueueTrackReplacement.ReplaceAsync(
+            queue, keys, shownQobuz1, created1, PersistBatchTo(connection), gate, isProtectedHidden: isProtectedHidden);
+        Assert.IsNotNull(replacement1);
+        Assert.AreSame(hiddenSpotify, replacement1.Row, "Filtered conversion must merge into the hidden target instead of overwriting it.");
+        Assert.AreEqual(QueueConversionStatus.Warning, hiddenSpotify.ConversionStatus, "Hidden target status must stay untouched.");
+
+        filterView.PinAndShow(replacement1.Row);
+        CollectionAssert.AreEquivalent(new[] { hiddenSpotify, shownQobuz2 }, filterView.Visible.ToArray(), "Pinned filtered view should keep the merged target visible until unpinned.");
+
+        // A second visible row colliding with the same initially-hidden target after PinAndShow must also leave it untouched.
+        var created2 = Row(SourceIds.Spotify, "sp-target", "Converted Metadata 2", counter: shownQobuz2.QueueCounter!.Value);
+        var replacement2 = await QueueTrackReplacement.ReplaceAsync(
+            queue, keys, shownQobuz2, created2, PersistBatchTo(connection), gate, isProtectedHidden: isProtectedHidden);
+        Assert.IsNotNull(replacement2);
+        Assert.AreSame(hiddenSpotify, replacement2.Row, "Second collision must still keep the initially-hidden target untouched.");
+        Assert.AreEqual(0, replacement2.DisplacedRows.Count);
+        CollectionAssert.AreEqual(new[] { hiddenSpotify }, filterView.Visible.ToArray());
+
+        // SQLite must still contain hiddenSpotify's original metadata and counter.
+        var savedAfterConvert = await LoadOrderedFromDatabaseAsync(connection);
+        Assert.AreEqual(1, savedAfterConvert.Count);
+        Assert.AreEqual("Pre-existing Hidden Metadata", savedAfterConvert[0].Title);
+        Assert.AreEqual(hiddenFirst ? 1 : 4, savedAfterConvert[0].QueueCounter);
+
+        filterView.Pinned = false;
+        Assert.AreEqual(0, filterView.Visible.Count);
+
+        // Undo must restore both shown Qobuz rows at their original slots while leaving hiddenSpotify untouched.
+        var entry1 = new ConversionResultEntry(
+            StatusLevel.Success, shownQobuz1, created1, (0, 0),
+            mergedWithExisting: true, initialRetainedRow: hiddenSpotify, displacedRows: replacement1.DisplacedRows);
+        var entry2 = new ConversionResultEntry(
+            StatusLevel.Success, shownQobuz2, created2, (1, 0),
+            mergedWithExisting: true, initialRetainedRow: hiddenSpotify, displacedRows: replacement2.DisplacedRows);
+        var entries = new[] { entry1, entry2 };
+        Assert.IsTrue((await ToggleAsync(queue, keys, entry1, entries, connection, gate, isProtectedHidden: row => !filterView.IsShown(row))).Succeeded);
+        Assert.IsTrue((await ToggleAsync(queue, keys, entry2, entries, connection, gate, isProtectedHidden: row => !filterView.IsShown(row))).Succeeded);
+        var expectedOrder = hiddenFirst
+            ? new[] { hiddenSpotify, shownQobuz1, shownQobuz2 }
+            : new[] { shownQobuz1, shownQobuz2, hiddenSpotify };
+        CollectionAssert.AreEqual(expectedOrder, queue.ToArray());
+        CollectionAssert.AreEqual(new[] { shownQobuz1, shownQobuz2 }, filterView.Visible.ToArray());
+        CollectionAssert.AreEqual(
+            expectedOrder.Select(r => r.Title).ToArray(),
+            (await LoadOrderedFromDatabaseAsync(connection)).Select(s => s.Title).ToArray());
+
+        // Redo must ALSO preserve hiddenSpotify untouched (even when hiddenSpotify appears after shownQobuz1 or after filter is cleared).
+        Assert.IsTrue((await ToggleAsync(queue, keys, entry1, entries, connection, gate, isProtectedHidden: row => !filterView.IsShown(row))).Succeeded);
+        Assert.IsTrue((await ToggleAsync(queue, keys, entry2, entries, connection, gate, isProtectedHidden: null)).Succeeded);
+        CollectionAssert.AreEqual(new[] { hiddenSpotify }, queue.ToArray());
+        Assert.AreEqual(QueueConversionStatus.Warning, hiddenSpotify.ConversionStatus, "Redo must not overwrite hidden target status.");
+        var savedAfterRedo = await LoadOrderedFromDatabaseAsync(connection);
+        Assert.AreEqual(1, savedAfterRedo.Count);
+        Assert.AreEqual("Pre-existing Hidden Metadata", savedAfterRedo[0].Title);
+        Assert.AreEqual(hiddenFirst ? 1 : 4, savedAfterRedo[0].QueueCounter);
+    }
+
+    [TestMethod]
+    public async Task MidRunAddedHiddenTargetStaysProtectedAcrossMultipleCollisions()
+    {
+        var shown1 = Row(SourceIds.Qobuz, "qb-1", "Shown 1", counter: 1);
+        var shown2 = Row(SourceIds.Qobuz, "qb-2", "Shown 2", counter: 2);
+        var queue = new ObservableCollection<QueueObject> { shown1, shown2 };
+        var keys = queue.Select(QueueTrackReplacement.KeyOf).ToHashSet();
+        using var gate = new SemaphoreSlim(1, 1);
+        await using var connection = await CreateDatabaseAsync(queue);
+        using var filterView = new QueueFilterView(queue, new QueueFilter("", new[] { SourceIds.Qobuz }));
+        var protectedHiddenRows = new HashSet<QueueObject>(queue.Where(row => !filterView.IsShown(row)), ReferenceEqualityComparer.Instance);
+        Func<QueueObject, bool> isProtectedHidden = row => protectedHiddenRows.Contains(row) || !filterView.IsShown(row);
+        filterView.Pinned = true;
+
+        // User adds a Spotify track (hidden by the Qobuz filter) mid-run, after both shown Qobuz rows.
+        var midRunHidden = Row(SourceIds.Spotify, "sp-mid", "Mid-Run Hidden Target", counter: 5);
+        queue.Add(midRunHidden);
+        keys.Add(QueueTrackReplacement.KeyOf(midRunHidden));
+        await QueueItemPersistence.SaveMetadataAsync(connection, QueueTrackReplacement.KeyOf(midRunHidden), midRunHidden.ToString());
+        Assert.IsFalse(filterView.IsShown(midRunHidden));
+
+        var created1 = Row(SourceIds.Spotify, "sp-mid", "Converted 1", counter: 1);
+        var rep1 = await QueueTrackReplacement.ReplaceAsync(
+            queue, keys, shown1, created1, PersistBatchTo(connection), gate, isProtectedHidden: isProtectedHidden);
+        Assert.IsNotNull(rep1);
+        Assert.IsTrue(rep1.KeptProtectedHidden);
+        Assert.AreSame(midRunHidden, rep1.Row);
+        if (rep1.KeptProtectedHidden) protectedHiddenRows.Add(rep1.Row);
+        filterView.PinAndShow(rep1.Row);
+
+        // Second shown row colliding after PinAndShow must still protect midRunHidden.
+        var created2 = Row(SourceIds.Spotify, "sp-mid", "Converted 2", counter: 2);
+        var rep2 = await QueueTrackReplacement.ReplaceAsync(
+            queue, keys, shown2, created2, PersistBatchTo(connection), gate, isProtectedHidden: isProtectedHidden);
+        Assert.IsNotNull(rep2);
+        Assert.IsTrue(rep2.KeptProtectedHidden);
+        Assert.AreSame(midRunHidden, rep2.Row);
+        CollectionAssert.AreEqual(new[] { midRunHidden }, queue.ToArray());
+        var saved = await LoadOrderedFromDatabaseAsync(connection);
+        Assert.AreEqual(1, saved.Count);
+        Assert.AreEqual("Mid-Run Hidden Target", saved[0].Title);
+    }
+
+    [TestMethod]
+    public async Task DeletingAfterQueueRowThenUndoingClearsActiveDisplacedRowsSoSecondEntryCannotResurrectIt()
+    {
+        var original1 = Row(SourceIds.Qobuz, "qb-1", "Original 1", counter: 1);
+        var original2 = Row(SourceIds.Qobuz, "qb-2", "Original 2", counter: 2);
+        var preExistingB = Row(SourceIds.Spotify, "sp-target", "Pre-existing B", counter: 5);
+        var queue = new ObservableCollection<QueueObject> { original1, original2, preExistingB };
+        var keys = queue.Select(QueueTrackReplacement.KeyOf).ToHashSet();
+        using var gate = new SemaphoreSlim(1, 1);
+        await using var connection = await CreateDatabaseAsync(queue);
+
+        var created1 = Row(SourceIds.Spotify, "sp-target", "Converted 1", counter: 1);
+        var rep1 = await QueueTrackReplacement.ReplaceAsync(queue, keys, original1, created1, PersistBatchTo(connection), gate);
+        Assert.IsNotNull(rep1);
+        var entry1 = new ConversionResultEntry(StatusLevel.Success, original1, created1, (0, 0), false, displacedRows: rep1.DisplacedRows);
+
+        var created2 = Row(SourceIds.Spotify, "sp-target", "Converted 2", counter: 2);
+        var rep2 = await QueueTrackReplacement.ReplaceAsync(queue, keys, original2, created2, PersistBatchTo(connection), gate);
+        Assert.IsNotNull(rep2);
+        var entry2 = new ConversionResultEntry(StatusLevel.Success, original2, created2, (1, 0), true, initialRetainedRow: created1, displacedRows: rep2.DisplacedRows);
+        var entries = new[] { entry1, entry2 };
+
+        // User deletes entry1's converted row from the queue before Undo.
+        await QueueRestore.RemoveRowsAsync(queue, keys, new[] { created1 }, h => QueueItemPersistence.RemoveManyAsync(connection, h), gate);
+        Assert.AreEqual(0, queue.Count);
+
+        // Undo entry1 takes RollbackPlan.Insert and must clear entry1.ActiveDisplacedRows.
+        Assert.IsTrue((await ToggleAsync(queue, keys, entry1, entries, connection, gate)).Succeeded);
+        Assert.AreEqual(0, entry1.ActiveDisplacedRows.Count);
+        CollectionAssert.AreEqual(new[] { original1 }, queue.ToArray());
+
+        // Redo entry1, then Undo entry2 and Undo entry1: preExistingB must never be resurrected.
+        Assert.IsTrue((await ToggleAsync(queue, keys, entry1, entries, connection, gate)).Succeeded);
+        Assert.IsTrue((await ToggleAsync(queue, keys, entry2, entries, connection, gate)).Succeeded);
+        Assert.IsTrue((await ToggleAsync(queue, keys, entry1, entries, connection, gate)).Succeeded);
+        Assert.IsFalse(queue.Contains(preExistingB), "Displaced row must not resurrect after owner row was deleted and rolled back.");
+    }
+
+    [TestMethod]
+    public async Task LegacyPersistedHashesAvoidOrphansAndSurvivingRowOverwritesAcrossMergeDisplaceAndExpansion()
+    {
+        // 1. Unfiltered merge into legacy retained row keeps legacy hash and leaves zero orphans.
+        var legacyRetained = Row(SourceIds.Spotify, "sp-1", "Legacy Retained", counter: 1);
+        legacyRetained.PersistedHash = "legacy-sp1";
+        var qobuzRow = Row(SourceIds.Qobuz, "qb-1", "Qobuz Track", counter: 2);
+        var queue1 = new ObservableCollection<QueueObject> { legacyRetained, qobuzRow };
+        var keys1 = queue1.Select(QueueTrackReplacement.KeyOf).ToHashSet();
+        using var gate = new SemaphoreSlim(1, 1);
+        await using var conn1 = await CreateDatabaseAsync(queue1);
+
+        var created1 = Row(SourceIds.Spotify, "sp-1", "Merged Target", counter: 2);
+        var merged = await QueueTrackReplacement.ReplaceAsync(queue1, keys1, qobuzRow, created1, PersistBatchTo(conn1), gate);
+        Assert.IsNotNull(merged);
+        Assert.AreEqual("legacy-sp1", legacyRetained.PersistedHash);
+        var hashes1 = new List<string>();
+        using (var cmd = conn1.CreateCommand())
+        {
+            cmd.CommandText = "SELECT Hash FROM Items;";
+            await using var reader = await cmd.ExecuteReaderAsync();
+            while (await reader.ReadAsync()) hashes1.Add(reader.GetString(0));
+        }
+        CollectionAssert.AreEqual(new[] { "legacy-sp1" }, hashes1, "Unfiltered merge into legacy row must not leave an orphaned SQLite hash.");
+
+        // 2. Displacing a legacy row deletes its legacy hash atomically so it never resurrects on restart.
+        var earlierQobuz = Row(SourceIds.Qobuz, "qb-2", "Earlier Qobuz", counter: 1);
+        var laterLegacy = Row(SourceIds.Spotify, "sp-2", "Later Legacy", counter: 4);
+        laterLegacy.PersistedHash = "legacy-sp2";
+        var queue2 = new ObservableCollection<QueueObject> { earlierQobuz, laterLegacy };
+        var keys2 = queue2.Select(QueueTrackReplacement.KeyOf).ToHashSet();
+        await using var conn2 = await CreateDatabaseAsync(queue2);
+
+        var created2 = Row(SourceIds.Spotify, "sp-2", "Converted Earlier", counter: 1);
+        var displaced = await QueueTrackReplacement.ReplaceAsync(queue2, keys2, earlierQobuz, created2, PersistBatchTo(conn2), gate);
+        Assert.IsNotNull(displaced);
+        var hashes2 = new List<string>();
+        using (var cmd = conn2.CreateCommand())
+        {
+            cmd.CommandText = "SELECT Hash FROM Items;";
+            await using var reader = await cmd.ExecuteReaderAsync();
+            while (await reader.ReadAsync()) hashes2.Add(reader.GetString(0));
+        }
+        CollectionAssert.AreEqual(new[] { QueueTrackReplacement.KeyOf(created2) }, hashes2, "Displaced legacy row hash must be removed from SQLite.");
+
+        // 3. Surviving row with colliding legacy PersistedHash ('deezer1' while KeyOf='deezer2') is never overwritten by Replace or AlbumExpansion.
+        var survivor = Row(SourceIds.Deezer, "2", "Surviving Legacy Row", counter: 1);
+        survivor.PersistedHash = "deezer1";
+        var album = new QueueObject(new AlbumSearchObject { Source = SourceIds.Qobuz, Id = "alb-1", Title = "Album", TracksCount = 1, QueueCounter = 2 });
+        var queue3 = new ObservableCollection<QueueObject> { survivor, album };
+        var keys3 = queue3.Select(QueueTrackReplacement.KeyOf).ToHashSet();
+        await using var conn3 = await CreateDatabaseAsync(queue3);
+
+        var collidingTrack = Row(SourceIds.Deezer, "1", "Expanded Colliding Track", counter: 2);
+        var accepted = await QueueAlbumExpansion.ApplyReplacementAsync(
+            queue3, keys3, album, new[] { collidingTrack },
+            (albumHash, pos, shift, rows) => QueueItemPersistence.ReplaceAlbumAsync(conn3, albumHash, pos, shift, rows),
+            gate);
+        Assert.IsNotNull(accepted);
+        Assert.AreNotEqual("deezer1", collidingTrack.PersistedHash, "New row must allocate a non-colliding storage hash instead of overwriting survivor.");
+        var saved3 = await LoadOrderedFromDatabaseAsync(conn3);
+        CollectionAssert.AreEqual(new[] { "Surviving Legacy Row", "Expanded Colliding Track" }, saved3.Select(s => s.Title).ToArray());
+    }
+
+    [TestMethod]
+    public async Task UndoDoesNotResurrectDisplacedTargetAfterUserExplicitlyClearsIt()
+    {
+        var originalA = Row(SourceIds.Qobuz, "qb-1", "Original A", counter: 1);
+        var preExistingB = Row(SourceIds.Spotify, "sp-target", "Pre-existing B", counter: 4);
+        var queue = new ObservableCollection<QueueObject> { originalA, preExistingB };
+        var keys = queue.Select(QueueTrackReplacement.KeyOf).ToHashSet();
+        using var gate = new SemaphoreSlim(1, 1);
+        await using var connection = await CreateDatabaseAsync(queue);
+
+        // 1. Convert A -> Spotify target (displaces B).
+        var created = Row(SourceIds.Spotify, "sp-target", "Converted A", counter: 1);
+        var replacement = await QueueTrackReplacement.ReplaceAsync(queue, keys, originalA, created, PersistBatchTo(connection), gate);
+        Assert.IsNotNull(replacement);
+        var entry = new ConversionResultEntry(
+            StatusLevel.Success, originalA, created, (0, 0),
+            mergedWithExisting: false, displacedRows: replacement.DisplacedRows);
+        var entries = new[] { entry };
+
+        // 2. Undo A -> restores both A and B.
+        Assert.IsTrue((await ToggleAsync(queue, keys, entry, entries, connection, gate)).Succeeded);
+        CollectionAssert.AreEqual(new[] { originalA, preExistingB }, queue.ToArray());
+
+        // 3. User explicitly removes B via filtered Clear while A remains hidden.
+        var removed = await QueueRestore.RemoveRowsAsync(
+            queue, keys, new[] { preExistingB }, hashes => QueueItemPersistence.RemoveManyAsync(connection, hashes), gate);
+        Assert.AreEqual(1, removed);
+        QueueConversionRollback.OnRowsRemovedFromQueue(entries, new[] { preExistingB });
+        CollectionAssert.AreEqual(new[] { originalA }, queue.ToArray());
+
+        // 4. Redo A (no pre-existing B to displace), then Undo A again -> B must NOT be resurrected!
+        Assert.IsTrue((await ToggleAsync(queue, keys, entry, entries, connection, gate)).Succeeded);
+        CollectionAssert.AreEqual(new[] { created }, queue.ToArray());
+
+        Assert.IsTrue((await ToggleAsync(queue, keys, entry, entries, connection, gate)).Succeeded);
+        CollectionAssert.AreEqual(new[] { originalA }, queue.ToArray());
+        CollectionAssert.AreEqual(new[] { "qb-1" }, (await LoadOrderedFromDatabaseAsync(connection)).Select(s => s.Id).ToArray());
+    }
+
+    [TestMethod]
+    public async Task UndoingAllEntriesInDefaultOrderPreservesDisplacedPreExistingTrackViaHandoffTransfer()
+    {
+        var orig1 = Row(SourceIds.Qobuz, "qb-1", "Original 1", counter: 1);
+        var orig2 = Row(SourceIds.Qobuz, "qb-2", "Original 2", counter: 2);
+        var preExistingB = Row(SourceIds.Spotify, "sp-target", "Pre-existing B", counter: 5);
+        var queue = new ObservableCollection<QueueObject> { orig1, orig2, preExistingB };
+        var keys = queue.Select(QueueTrackReplacement.KeyOf).ToHashSet();
+        using var gate = new SemaphoreSlim(1, 1);
+        await using var connection = await CreateDatabaseAsync(queue);
+
+        // Default single-threaded order: orig1 displaces preExistingB, then orig2 merges into created1.
+        var created1 = Row(SourceIds.Spotify, "sp-target", "Converted 1", counter: 1);
+        var rep1 = await QueueTrackReplacement.ReplaceAsync(queue, keys, orig1, created1, PersistBatchTo(connection), gate);
+        Assert.IsNotNull(rep1);
+        var entry1 = new ConversionResultEntry(StatusLevel.Success, orig1, created1, (0, 0), false, displacedRows: rep1.DisplacedRows);
+
+        var created2 = Row(SourceIds.Spotify, "sp-target", "Converted 2", counter: 2);
+        var rep2 = await QueueTrackReplacement.ReplaceAsync(queue, keys, orig2, created2, PersistBatchTo(connection), gate);
+        Assert.IsNotNull(rep2);
+        var entry2 = new ConversionResultEntry(StatusLevel.Success, orig2, created2, (1, 0), true, initialRetainedRow: created1, displacedRows: rep2.DisplacedRows);
+        var entries = new[] { entry1, entry2 };
+
+        // Undo entry1 hands off sp-target to created2 (counter 2 < 5) and must transfer preExistingB to entry2.
+        Assert.IsTrue((await ToggleAsync(queue, keys, entry1, entries, connection, gate)).Succeeded);
+        CollectionAssert.AreEqual(new[] { orig1, created2 }, queue.ToArray());
+
+        // Undo entry2 must now restore preExistingB so full Undo loses zero tracks.
+        Assert.IsTrue((await ToggleAsync(queue, keys, entry2, entries, connection, gate)).Succeeded);
+        CollectionAssert.AreEqual(new[] { orig1, orig2, preExistingB }, queue.ToArray());
+        CollectionAssert.AreEqual(
+            new[] { "Original 1", "Original 2", "Pre-existing B" },
+            (await LoadOrderedFromDatabaseAsync(connection)).Select(s => s.Title).ToArray());
+    }
+
+    [TestMethod]
+    public async Task DeletingLiveConvertedRowPreventsHandoffResurrectionOnLaterSiblingUndoRedo()
+    {
+        var orig1 = Row(SourceIds.Qobuz, "qb-1", "Original 1", counter: 1);
+        var orig2 = Row(SourceIds.Qobuz, "qb-2", "Original 2", counter: 2);
+        var other = Row(SourceIds.Deezer, "dz-1", "Other Track", counter: 3);
+        var preExistingB = Row(SourceIds.Spotify, "sp-target", "Pre-existing B", counter: 5);
+        var queue = new ObservableCollection<QueueObject> { orig1, orig2, other, preExistingB };
+        var keys = queue.Select(QueueTrackReplacement.KeyOf).ToHashSet();
+        using var gate = new SemaphoreSlim(1, 1);
+        await using var connection = await CreateDatabaseAsync(queue);
+
+        var created1 = Row(SourceIds.Spotify, "sp-target", "Converted 1", counter: 1);
+        var rep1 = await QueueTrackReplacement.ReplaceAsync(queue, keys, orig1, created1, PersistBatchTo(connection), gate);
+        Assert.IsNotNull(rep1);
+        var entry1 = new ConversionResultEntry(StatusLevel.Success, orig1, created1, (0, 0), false, displacedRows: rep1.DisplacedRows);
+
+        var created2 = Row(SourceIds.Spotify, "sp-target", "Converted 2", counter: 2);
+        var rep2 = await QueueTrackReplacement.ReplaceAsync(queue, keys, orig2, created2, PersistBatchTo(connection), gate);
+        Assert.IsNotNull(rep2);
+        var entry2 = new ConversionResultEntry(StatusLevel.Success, orig2, created2, (1, 0), true, initialRetainedRow: created1, displacedRows: rep2.DisplacedRows);
+        var entries = new[] { entry1, entry2 };
+
+        // User deletes live converted row created1 from the queue.
+        await QueueRestore.RemoveRowsAsync(queue, keys, new[] { created1 }, h => QueueItemPersistence.RemoveManyAsync(connection, h), gate);
+        QueueConversionRollback.OnRowsRemovedFromQueue(entries, new[] { created1 });
+        CollectionAssert.AreEqual(new[] { other }, queue.ToArray());
+
+        // Undo -> Redo -> Undo on sibling entry2 must NEVER resurrect deleted created1 or preExistingB.
+        Assert.IsTrue((await ToggleAsync(queue, keys, entry2, entries, connection, gate)).Succeeded);
+        Assert.IsTrue((await ToggleAsync(queue, keys, entry2, entries, connection, gate)).Succeeded);
+        Assert.IsTrue((await ToggleAsync(queue, keys, entry2, entries, connection, gate)).Succeeded);
+        CollectionAssert.AreEqual(new[] { orig2, other }, queue.ToArray());
+        CollectionAssert.AreEqual(new[] { "qb-2", "dz-1" }, (await LoadOrderedFromDatabaseAsync(connection)).Select(s => s.Id).ToArray());
+    }
+
+    [TestMethod]
+    public async Task ParallelConversionAndUndoRedoUndoPreserveDisplacedPreExistingTrack()
+    {
+        // Case 1: Parallel completion where worker 2 displaces preExistingB first, then worker 1 displaces created2.
+        {
+            var orig1 = Row(SourceIds.Qobuz, "qb-1", "Original 1", counter: 1);
+            var orig2 = Row(SourceIds.Qobuz, "qb-2", "Original 2", counter: 2);
+            var preExistingB = Row(SourceIds.Spotify, "sp-target", "Pre-existing B", counter: 5);
+            var queue = new ObservableCollection<QueueObject> { orig1, orig2, preExistingB };
+            var keys = queue.Select(QueueTrackReplacement.KeyOf).ToHashSet();
+            using var gate = new SemaphoreSlim(1, 1);
+            await using var connection = await CreateDatabaseAsync(queue);
+
+            var created2 = Row(SourceIds.Spotify, "sp-target", "Converted 2", counter: 2);
+            var rep2 = await QueueTrackReplacement.ReplaceAsync(queue, keys, orig2, created2, PersistBatchTo(connection), gate);
+            Assert.IsNotNull(rep2);
+            var entry2 = new ConversionResultEntry(StatusLevel.Success, orig2, created2, (1, 0), false, displacedRows: rep2.DisplacedRows);
+
+            var created1 = Row(SourceIds.Spotify, "sp-target", "Converted 1", counter: 1);
+            var rep1 = await QueueTrackReplacement.ReplaceAsync(queue, keys, orig1, created1, PersistBatchTo(connection), gate);
+            Assert.IsNotNull(rep1);
+            var entry1 = new ConversionResultEntry(StatusLevel.Success, orig1, created1, (0, 0), false, displacedRows: rep1.DisplacedRows);
+            var entries = new[] { entry1, entry2 };
+
+            // Undo entry2 (Insert) must transfer preExistingB to live owner entry1; Undo entry1 must restore preExistingB.
+            Assert.IsTrue((await ToggleAsync(queue, keys, entry2, entries, connection, gate)).Succeeded);
+            Assert.IsTrue((await ToggleAsync(queue, keys, entry1, entries, connection, gate)).Succeeded);
+            CollectionAssert.AreEqual(new[] { orig1, orig2, preExistingB }, queue.ToArray());
+            CollectionAssert.AreEqual(
+                new[] { "Original 1", "Original 2", "Pre-existing B" },
+                (await LoadOrderedFromDatabaseAsync(connection)).Select(s => s.Title).ToArray());
+        }
+
+        // Case 2: Single-threaded conversion -> Undo entry1 -> Redo entry1 -> Undo entry2 -> Undo entry1.
+        {
+            var orig1 = Row(SourceIds.Qobuz, "qb-1", "Original 1", counter: 1);
+            var orig2 = Row(SourceIds.Qobuz, "qb-2", "Original 2", counter: 2);
+            var preExistingB = Row(SourceIds.Spotify, "sp-target", "Pre-existing B", counter: 5);
+            var queue = new ObservableCollection<QueueObject> { orig1, orig2, preExistingB };
+            var keys = queue.Select(QueueTrackReplacement.KeyOf).ToHashSet();
+            using var gate = new SemaphoreSlim(1, 1);
+            await using var connection = await CreateDatabaseAsync(queue);
+
+            var created1 = Row(SourceIds.Spotify, "sp-target", "Converted 1", counter: 1);
+            var rep1 = await QueueTrackReplacement.ReplaceAsync(queue, keys, orig1, created1, PersistBatchTo(connection), gate);
+            Assert.IsNotNull(rep1);
+            var entry1 = new ConversionResultEntry(StatusLevel.Success, orig1, created1, (0, 0), false, displacedRows: rep1.DisplacedRows);
+
+            var created2 = Row(SourceIds.Spotify, "sp-target", "Converted 2", counter: 2);
+            var rep2 = await QueueTrackReplacement.ReplaceAsync(queue, keys, orig2, created2, PersistBatchTo(connection), gate);
+            Assert.IsNotNull(rep2);
+            var entry2 = new ConversionResultEntry(StatusLevel.Success, orig2, created2, (1, 0), true, initialRetainedRow: created1, displacedRows: rep2.DisplacedRows);
+            var entries = new[] { entry1, entry2 };
+
+            Assert.IsTrue((await ToggleAsync(queue, keys, entry1, entries, connection, gate)).Succeeded); // hands off to created2 + transfers preExistingB to entry2
+            Assert.IsTrue((await ToggleAsync(queue, keys, entry1, entries, connection, gate)).Succeeded); // Redo entry1 displaces created2 + inherits preExistingB
+            Assert.IsTrue((await ToggleAsync(queue, keys, entry2, entries, connection, gate)).Succeeded); // Undo entry2
+            Assert.IsTrue((await ToggleAsync(queue, keys, entry1, entries, connection, gate)).Succeeded); // Undo entry1 restores preExistingB
+            CollectionAssert.AreEqual(new[] { orig1, orig2, preExistingB }, queue.ToArray());
+            CollectionAssert.AreEqual(
+                new[] { "Original 1", "Original 2", "Pre-existing B" },
+                (await LoadOrderedFromDatabaseAsync(connection)).Select(s => s.Title).ToArray());
+        }
     }
 }
