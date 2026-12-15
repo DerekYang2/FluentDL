@@ -49,7 +49,8 @@ public sealed class ConversionResultEntry : INotifyPropertyChanged
         Item = item;
         Order = order;
         DurationMismatchNote = string.Empty;
-        DisplacedRows = Array.Empty<QueueObject>();
+        InitialDisplacedRows = Array.Empty<QueueObject>();
+        ActiveDisplacedRows = new List<QueueObject>();
         RollbackState = new ConversionRollbackState();
     }
 
@@ -73,7 +74,11 @@ public sealed class ConversionResultEntry : INotifyPropertyChanged
         BeforeItem = beforeItem;
         AfterQueueRow = afterQueueRow;
         InitialRetainedRow = initialRetainedRow;
-        DisplacedRows = displacedRows ?? Array.Empty<QueueObject>();
+        var initialDisplaced = displacedRows != null && displacedRows.Count > 0
+            ? displacedRows.ToArray()
+            : Array.Empty<QueueObject>();
+        InitialDisplacedRows = initialDisplaced;
+        ActiveDisplacedRows = new List<QueueObject>(initialDisplaced);
         RollbackState = rollbackState ?? new ConversionRollbackState();
         _mergedWithExisting = mergedWithExisting;
         IsLocalDownload = isLocalDownload;
@@ -89,7 +94,10 @@ public sealed class ConversionResultEntry : INotifyPropertyChanged
     public QueueObject? BeforeItem { get; }
     public QueueObject? AfterQueueRow { get; }
     public QueueObject? InitialRetainedRow { get; }
-    public IReadOnlyList<QueueObject> DisplacedRows { get; }
+    public IReadOnlyList<QueueObject> InitialDisplacedRows { get; }
+    internal List<QueueObject> ActiveDisplacedRows { get; }
+    internal bool AfterRowRemovedByUser { get; set; }
+    public IReadOnlyList<QueueObject> DisplacedRows => ActiveDisplacedRows;
     public ConversionRollbackState RollbackState { get; }
     public bool IsLocalDownload { get; }
     public bool HasDurationMismatch { get; }

@@ -114,6 +114,39 @@ public class UpdateSafetyTests
     }
 
     [TestMethod]
+    public async Task DrainAsyncWaitsForQueuedWritesWithoutRethrowingEarlierFailure()
+    {
+        var written = new List<int>();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var queue = new AsyncPersistenceQueue<int>(async value =>
+        {
+            if (value == 1) throw new IOException("Synthetic database failure");
+            if (value == 2)
+            {
+                started.TrySetResult();
+                await release.Task;
+            }
+            written.Add(value);
+        });
+
+        await Assert.ThrowsExceptionAsync<IOException>(() => queue.EnqueueAsync(() => Task.FromResult(1)));
+        var writeTwo = queue.EnqueueAsync(() => Task.FromResult(2));
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        var drain = queue.DrainAsync();
+        Assert.IsFalse(drain.IsCompleted, "DrainAsync must wait for queued writes to finish.");
+        release.TrySetResult();
+        await drain;
+        await writeTwo;
+
+        CollectionAssert.AreEqual(new[] { 2 }, written);
+        // Update-safety FlushAsync must still report the latched failure.
+        await Assert.ThrowsExceptionAsync<IOException>(() => queue.FlushAsync());
+        await queue.CompleteAsync();
+    }
+
+    [TestMethod]
     public async Task ClosingTheQueueWaitsForTheLastWriteToFinish()
     {
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

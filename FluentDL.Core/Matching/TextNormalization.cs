@@ -101,12 +101,12 @@ public static class TextNormalization
         if (string.IsNullOrEmpty(text)) return string.Empty;
         var stripped = RemoveDiacritics(TransliterateCyrillic(SafeNormalize(text, NormalizationForm.FormC)));
         // A second pass transliterates Cyrillic letters whose decomposed form matched the table only after stripping marks (e.g. ѝ, ў).
-        return FoldSpecialLatin(TransliterateCyrillic(stripped).ToLowerInvariant());
+        return FoldSpecialLetters(TransliterateCyrillic(stripped).ToLowerInvariant());
     }
 
-    private static string FoldSpecialLatin(string text)
+    private static string FoldSpecialLetters(string text)
     {
-        if (!text.Any(c => c is 'ø' or 'æ' or 'œ' or 'ł' or 'đ' or 'ß' or 'ı' or 'þ')) return text;
+        if (!text.Any(c => c is 'ø' or 'æ' or 'œ' or 'ł' or 'đ' or 'ß' or 'ı' or 'þ' or 'ς')) return text;
         var builder = new StringBuilder(text.Length);
         foreach (var c in text)
         {
@@ -120,6 +120,7 @@ public static class TextNormalization
                 case 'ß': builder.Append("ss"); break;
                 case 'ı': builder.Append('i'); break;
                 case 'þ': builder.Append("th"); break;
+                case 'ς': builder.Append('σ'); break;
                 default: builder.Append(c); break;
             }
         }

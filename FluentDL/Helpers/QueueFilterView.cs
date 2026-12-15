@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
+using System.ComponentModel;
 using FluentDL.Core.Matching;
 using FluentDL.ViewModels;
 
@@ -23,6 +24,7 @@ internal sealed class QueueFilter : IEquatable<QueueFilter>
     }
 
     public bool IsEmpty => words.Length == 0 && sources.Count == 0 && statuses.Count == 0;
+    public bool HasStatusFilter => statuses.Count > 0;
 
     /// <summary>The number shown on the Filter button's badge: one each for active text, source, and status filters.</summary>
     public int ActiveCount => (words.Length > 0 ? 1 : 0) + (sources.Count > 0 ? 1 : 0) + (statuses.Count > 0 ? 1 : 0);
@@ -74,6 +76,7 @@ internal sealed class QueueFilterView : IDisposable
     private readonly ObservableCollection<QueueObject> visible = new();
     private readonly HashSet<QueueObject> shown = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<QueueObject> pinnedRows = new(ReferenceEqualityComparer.Instance);
+    private readonly HashSet<QueueObject> observed = new(ReferenceEqualityComparer.Instance);
     private QueueFilter filter;
     private bool pinned;
 
@@ -83,6 +86,7 @@ internal sealed class QueueFilterView : IDisposable
         filter = initialFilter;
         Visible = new ReadOnlyObservableCollection<QueueObject>(visible);
         source.CollectionChanged += Source_CollectionChanged;
+        ObserveAllSourceRows();
         Reconcile();
     }
 
@@ -111,6 +115,14 @@ internal sealed class QueueFilterView : IDisposable
         foreach (var row in rows) pinnedRows.Add(row);
     }
 
+    /// <summary>Pins and shows an existing queue row (such as a hidden target merged during a filtered run) until unpinned.</summary>
+    public void PinAndShow(QueueObject row)
+    {
+        if (!pinned || source.IndexOf(row) < 0) return;
+        pinnedRows.Add(row);
+        if (!shown.Contains(row)) Show(row, -1);
+    }
+
     public void SetFilter(QueueFilter value)
     {
         if (filter.Equals(value)) return;
@@ -123,6 +135,7 @@ internal sealed class QueueFilterView : IDisposable
     public void Dispose()
     {
         source.CollectionChanged -= Source_CollectionChanged;
+        UnobserveAllRows();
         pinnedRows.Clear();
         shown.Clear();
     }
@@ -204,6 +217,35 @@ internal sealed class QueueFilterView : IDisposable
         }
     }
 
+    private void ObserveRow(QueueObject row)
+    {
+        if (observed.Add(row)) row.PropertyChanged += Row_PropertyChanged;
+    }
+
+    private void UnobserveRow(QueueObject row)
+    {
+        if (observed.Remove(row)) row.PropertyChanged -= Row_PropertyChanged;
+    }
+
+    private void ObserveAllSourceRows()
+    {
+        foreach (var row in source) ObserveRow(row);
+    }
+
+    private void UnobserveAllRows()
+    {
+        foreach (var row in observed) row.PropertyChanged -= Row_PropertyChanged;
+        observed.Clear();
+    }
+
+    private void Row_PropertyChanged(object? sender, PropertyChangedEventArgs args)
+    {
+        if (pinned || !filter.HasStatusFilter || args.PropertyName != nameof(QueueObject.ConversionStatus)) return;
+        if (sender is not QueueObject row) return;
+        if (filter.Matches(row)) Show(row, -1);
+        else Hide(row);
+    }
+
     private void Source_CollectionChanged(object? sender, NotifyCollectionChangedEventArgs args)
     {
         switch (args.Action)
@@ -212,17 +254,21 @@ internal sealed class QueueFilterView : IDisposable
                 for (var i = 0; i < args.NewItems.Count; i++)
                 {
                     var row = (QueueObject)args.NewItems[i]!;
+                    ObserveRow(row);
                     if ((pinned && pinnedRows.Contains(row)) || filter.Matches(row)) Show(row, args.NewStartingIndex + i);
                 }
                 break;
             case NotifyCollectionChangedAction.Remove when args.OldItems != null:
                 foreach (QueueObject row in args.OldItems)
                 {
+                    UnobserveRow(row);
                     pinnedRows.Remove(row);
                     Hide(row);
                 }
                 break;
             case NotifyCollectionChangedAction.Replace when args.OldItems is [QueueObject old] && args.NewItems is [QueueObject replacement]:
+                UnobserveRow(old);
+                ObserveRow(replacement);
                 pinnedRows.Remove(old);
                 if (shown.Contains(old) && (pinned || filter.Matches(replacement)))
                 {
@@ -238,8 +284,27 @@ internal sealed class QueueFilterView : IDisposable
                     if (!pinned && !wasShown && filter.Matches(replacement)) Show(replacement, args.NewStartingIndex);
                 }
                 break;
+            case NotifyCollectionChangedAction.Move when args.NewItems != null:
+                foreach (QueueObject row in args.NewItems)
+                {
+                    if (!shown.Contains(row)) continue;
+                    var oldVisibleIndex = visible.IndexOf(row);
+                    if (oldVisibleIndex < 0) continue;
+                    var sourceIndex = source.IndexOf(row);
+                    if (sourceIndex < 0) continue;
+                    var targetVisibleIndex = 0;
+                    for (var i = 0; i < sourceIndex; i++)
+                    {
+                        if (shown.Contains(source[i])) targetVisibleIndex++;
+                    }
+                    if (oldVisibleIndex != targetVisibleIndex)
+                        visible.Move(oldVisibleIndex, targetVisibleIndex);
+                }
+                break;
             default:
                 // Reset (clear or restore) and multi-row replaces.
+                UnobserveAllRows();
+                ObserveAllSourceRows();
                 pinnedRows.Clear();
                 if (source.Count == 0)
                 {

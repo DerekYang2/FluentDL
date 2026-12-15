@@ -150,6 +150,29 @@ public class TidalIsrcConversionTests
         Assert.AreEqual(MatchKind.NotFound, (await Convert(new FakeCatalog(), Song())).Kind);
     }
 
+    [TestMethod]
+    public async Task NonCancellationTimeoutDoesNotReturnNotReportedWhileActiveCancellationDoes()
+    {
+        var settings = new TidalParsingTests.DictionarySettings(new()
+        {
+            [SettingKeys.TidalClientId] = "test-client", [SettingKeys.TidalClientSecret] = "test-secret", [SettingKeys.TidalCountry] = "US",
+        });
+
+        var timeoutCatalog = new FakeCatalog { ThrowTimeoutOnSearch = true };
+        var timeoutSource = new TidalSource(new TidalApi(settings, new HttpClient(timeoutCatalog)));
+        var timeoutSong = Song();
+        timeoutSong.Isrc = null;
+        var timeoutMatch = await timeoutSource.FindEquivalentAsync(timeoutSong, null, CancellationToken.None, isrcOnly: false);
+        Assert.AreEqual(MatchKind.NotFound, timeoutMatch.Kind, "Non-cancellation timeouts must fall through to NotFound/Error instead of NotReported.");
+        Assert.IsNull(timeoutMatch.Track);
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        var cancelledSource = new TidalSource(new TidalApi(settings, new HttpClient(new FakeCatalog())));
+        var cancelled = await cancelledSource.FindEquivalentAsync(timeoutSong, null, cts.Token, isrcOnly: false);
+        Assert.AreEqual(MatchKind.NotReported, cancelled.Kind);
+    }
+
     private static async Task<MatchResult> Convert(FakeCatalog catalog, SongSearchObject song)
     {
         var settings = new TidalParsingTests.DictionarySettings(new()
@@ -170,10 +193,12 @@ public class TidalIsrcConversionTests
         public List<Release> IsrcFilter { get; init; } = [];
         public bool FailTrackSearch { get; init; }
         public bool FailAlbumSearch { get; init; }
+        public bool ThrowTimeoutOnSearch { get; init; }
         public List<string> Requests { get; } = [];
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var uri = request.RequestUri!;
             if (uri.Host == "auth.tidal.com") return Reply(new { access_token = "token", expires_in = 3600, token_type = "Bearer" });
             Requests.Add(Uri.UnescapeDataString(uri.PathAndQuery));
@@ -181,6 +206,7 @@ public class TidalIsrcConversionTests
             var path = uri.AbsolutePath;
             if (path.EndsWith("/searchResults"))
             {
+                if (ThrowTimeoutOnSearch) throw new TaskCanceledException("Simulated HTTP client timeout");
                 var albums = query["include"]!.StartsWith("albums");
                 if (albums ? FailAlbumSearch : FailTrackSearch)
                     return Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = new StringContent("""{ "errors": [] }""") });

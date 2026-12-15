@@ -30,14 +30,23 @@ internal static class QueueItemPersistence
 
     internal static async Task ApplyBatchAsync(
         SqliteConnection connection,
-        string? removedHash,
+        IReadOnlyList<string> removedHashes,
         IReadOnlyList<(string Hash, string Json)> upserts)
     {
         using var transaction = connection.BeginTransaction();
         foreach (var (hash, json) in upserts)
             await UpsertAsync(connection, transaction, hash, json, keepImage: false);
-        if (removedHash != null && !upserts.Any(item => item.Hash == removedHash))
-            await DeleteAsync(connection, transaction, removedHash);
+        if (removedHashes.Count > 0)
+        {
+            var upserted = upserts.Count > 0
+                ? upserts.Select(item => item.Hash).ToHashSet(StringComparer.Ordinal)
+                : null;
+            foreach (var removedHash in removedHashes)
+            {
+                if (upserted != null && upserted.Contains(removedHash)) continue;
+                await DeleteAsync(connection, transaction, removedHash);
+            }
+        }
         transaction.Commit();
     }
 

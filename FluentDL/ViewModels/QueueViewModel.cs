@@ -130,6 +130,12 @@ public class QueueObject : SongSearchObject, INotifyPropertyChanged
     };
 
     [JsonIgnore]
+    internal string? PersistedHash { get; set; }
+
+    [JsonIgnore]
+    internal Windows.UI.Color ConvertBadgeColorValue => _convertBadgeColorValue;
+
+    [JsonIgnore]
     public SolidColorBrush ConvertBadgeColor => _convertBadgeColor ??= new SolidColorBrush(_convertBadgeColorValue);
 
     [JsonIgnore]
@@ -163,27 +169,26 @@ public class QueueObject : SongSearchObject, INotifyPropertyChanged
     /// <summary>Restores a saved row: an album when it was saved with a track count, else a track.</summary>
     internal static SongSearchObject? ParseSaved(string json)
     {
-        SongSearchObject? song;
-        Newtonsoft.Json.Linq.JObject saved;
         try
         {
-            song = Newtonsoft.Json.JsonConvert.DeserializeObject<SongSearchObject>(json);
-            saved = Newtonsoft.Json.Linq.JObject.Parse(json);
+            var song = Newtonsoft.Json.JsonConvert.DeserializeObject<SongSearchObject>(json);
+            var saved = Newtonsoft.Json.Linq.JObject.Parse(json);
+            if (song == null) return null;
+            if (saved["AlbumTracksCount"] is { Type: Newtonsoft.Json.Linq.JTokenType.Integer } count)
+            {
+                var tracksCount = checked((int)count);
+                // Read it as an album too, so its TrackList and AdditionalFields come back.
+                var album = saved.ToObject<AlbumSearchObject>() ?? ToAlbum(song, tracksCount);
+                album.TracksCount = tracksCount;
+                song = album;
+            }
+            return song;
         }
-        catch (Newtonsoft.Json.JsonException e)
+        catch (Exception e) when (e is Newtonsoft.Json.JsonException or OverflowException or InvalidCastException or FormatException)
         {
             Serilog.Log.Warning(e, "Skipped an unreadable saved queue row");
             return null;
         }
-        if (song == null) return null;
-        if (saved["AlbumTracksCount"] is { Type: Newtonsoft.Json.Linq.JTokenType.Integer } count)
-        {
-            // Read it as an album too, so its TrackList and AdditionalFields come back.
-            var album = saved.ToObject<AlbumSearchObject>() ?? ToAlbum(song, (int)count);
-            album.TracksCount = (int)count;
-            song = album;
-        }
-        return song;
     }
 
     public static AlbumSearchObject ToAlbum(SongSearchObject song, int tracksCount) => new()
@@ -521,9 +526,9 @@ public partial class QueueViewModel : ObservableRecipient
         }
     }
 
-    private static QueueObject? Admit(SongSearchObject? song, bool persist)
+    private static QueueObject? Admit(SongSearchObject? song, bool persist, string? persistedHash = null)
     {
-        if (IsClosing || ApplicationActivity.Gate.IsInstalling) return null;
+        if (IsClosing || ApplicationActivity.Gate.IsInstalling || (persist && IsRestoring)) return null;
         using var activity = ApplicationActivity.Gate.EnterWork();
         if (song == null || trackSet.Contains(GetHash(song)))
         {
@@ -531,7 +536,8 @@ public partial class QueueViewModel : ObservableRecipient
         }
 
         var hash = GetHash(song);
-        var queueObj = new QueueObject(song);
+        var storageHash = persistedHash ?? QueueTrackReplacement.ResolveStorageHash(Source, hash);
+        var queueObj = new QueueObject(song) { PersistedHash = storageHash };
         queueObj.QueueCounter ??= GetNextOrderCounter();  // Only set order if new addition
         _ = Artwork;
         if (persist) _ = SaveMetadataAsync(queueObj);
@@ -543,28 +549,33 @@ public partial class QueueViewModel : ObservableRecipient
 
     private static async Task SaveMetadataAsync(QueueObject row)
     {
-        try { await DatabaseService.SaveMetadataAsync(GetHash(row), row.ToString()); }
+        try { await DatabaseService.SaveMetadataAsync(QueueTrackReplacement.StorageHashOf(row), row.ToString()); }
         catch (Exception error) { Serilog.Log.Error(error, "Queue metadata could not be saved"); }
     }
 
     private static readonly SemaphoreSlim QueueMutationGate = new(1, 1);
+    private static volatile bool isRestoring;
+    internal static bool IsRestoring { get => isRestoring; private set => isRestoring = value; }
 
     internal static event Action<int, int>? QueueCountersShifted;
 
-    public static async Task Remove(SongSearchObject song)
+    public static async Task<QueueObject?> Remove(SongSearchObject song)
     {
         using var activity = ApplicationActivity.Gate.EnterWork();
         await QueueMutationGate.WaitAsync();
         try
         {
-            if (IsClosing) return;
-            var hash = GetHash(song);
-            var row = Source.FirstOrDefault(x => GetHash(x) == hash);
-            if (row == null) return;
-            await DatabaseService.Remove(hash);
-            if (IsClosing) return;
-            trackSet.Remove(hash);
+            if (IsClosing) return null;
+            var key = GetHash(song);
+            var row = Source.FirstOrDefault(x => GetHash(x) == key);
+            if (row == null) return null;
+            var storageHash = QueueTrackReplacement.StorageHashOf(row);
+            var otherUsesStorageHash = Source.Any(x => !ReferenceEquals(x, row) && QueueTrackReplacement.StorageHashOf(x) == storageHash);
+            if (!otherUsesStorageHash) await DatabaseService.Remove(storageHash);
+            if (IsClosing) return null;
             Source.Remove(row);
+            if (!Source.Any(x => GetHash(x) == key)) trackSet.Remove(key);
+            return row;
         }
         finally
         {
@@ -578,7 +589,10 @@ public partial class QueueViewModel : ObservableRecipient
         return (await ReplaceAsync(Source[index], queueObj))?.Row;
     }
 
-    internal static async Task<QueueTrackReplacement.Result?> ReplaceAsync(QueueObject target, QueueObject? queueObj)
+    internal static async Task<QueueTrackReplacement.Result?> ReplaceAsync(
+        QueueObject target,
+        QueueObject? queueObj,
+        Func<QueueObject, bool>? isProtectedHidden = null)
     {
         using var activity = ApplicationActivity.Gate.EnterWork();
         if (queueObj == null || IsClosing) return null;
@@ -588,9 +602,10 @@ public partial class QueueViewModel : ObservableRecipient
             trackSet,
             target,
             queueObj,
-            (removedHash, savedHash, savedJson) => DatabaseService.ReplaceTrackAsync(removedHash, savedHash, savedJson),
+            (removedHashes, upserts) => DatabaseService.ApplyQueueBatchAsync(removedHashes, upserts),
             QueueMutationGate,
-            () => IsClosing);
+            () => IsClosing,
+            isProtectedHidden);
     }
 
     internal static void SyncConversionMergedFlags(IReadOnlyList<ConversionResultEntry> entries) =>
@@ -598,7 +613,8 @@ public partial class QueueViewModel : ObservableRecipient
 
     public static async Task<(bool Succeeded, string? ErrorMessage)> ToggleConversionRollbackAsync(
         ConversionResultEntry entry,
-        IReadOnlyList<ConversionResultEntry> allEntries)
+        IReadOnlyList<ConversionResultEntry> allEntries,
+        Func<QueueObject, bool>? isProtectedHidden = null)
     {
         using var activity = ApplicationActivity.Gate.EnterWork();
         _ = Artwork;
@@ -607,10 +623,11 @@ public partial class QueueViewModel : ObservableRecipient
             trackSet,
             entry,
             allEntries,
-            (removedHash, upserts) => DatabaseService.ApplyQueueBatchAsync(removedHash, upserts),
+            (removedHashes, upserts) => DatabaseService.ApplyQueueBatchAsync(removedHashes, upserts),
             QueueMutationGate,
             () => IsClosing,
-            () => IsBulkAdding);
+            () => IsBulkAdding,
+            isProtectedHidden);
     }
 
     public static async Task Clear()
@@ -634,51 +651,13 @@ public partial class QueueViewModel : ObservableRecipient
     public static async Task<int> RemoveRowsAsync(IEnumerable<QueueObject> rows)
     {
         using var activity = ApplicationActivity.Gate.EnterWork();
-        await QueueMutationGate.WaitAsync();
-        try
-        {
-            if (IsClosing) return 0;
-            var toRemove = new HashSet<QueueObject>(rows, ReferenceEqualityComparer.Instance);
-            if (toRemove.Count == 0) return 0;
-
-            var matched = new List<QueueObject>();
-            var survivingHashes = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var row in Source)
-            {
-                if (toRemove.Contains(row)) matched.Add(row);
-                else survivingHashes.Add(GetHash(row));
-            }
-            if (matched.Count == 0) return 0;
-
-            var hashesToDelete = matched.Select(GetHash)
-                .Where(hash => !survivingHashes.Contains(hash))
-                .Distinct(StringComparer.Ordinal)
-                .ToList();
-
-            // Always commit the confirmed row deletes before mutating the live queue, even when every live row matches,
-            // so a failed write never drops rows only in memory and skipped storage rows stay untouched.
-            await DatabaseService.RemoveManyAsync(hashesToDelete);
-            if (IsClosing) return 0;
-
-            if (matched.Count == Source.Count)
-            {
-                Source.Clear();
-                trackSet.Clear();
-                return matched.Count;
-            }
-
-            for (var i = Source.Count - 1; i >= 0; i--)
-            {
-                if (!toRemove.Contains(Source[i])) continue;
-                Source.RemoveAt(i);
-            }
-            foreach (var hash in hashesToDelete) trackSet.Remove(hash);
-            return matched.Count;
-        }
-        finally
-        {
-            QueueMutationGate.Release();
-        }
+        return await QueueRestore.RemoveRowsAsync(
+            Source,
+            trackSet,
+            rows,
+            hashes => DatabaseService.RemoveManyAsync(hashes),
+            QueueMutationGate,
+            () => IsClosing);
     }
 
     public static async Task ClearSources(HashSet<string> sources)
@@ -712,7 +691,7 @@ public partial class QueueViewModel : ObservableRecipient
     }
 
     internal static Task SaveForUpdateAsync(CancellationToken token) => DatabaseService.SaveForUpdateAsync(
-        Source.Select(row => (GetHash(row), row.ToString())).ToArray(), token);
+        Source.Select(row => (QueueTrackReplacement.StorageHashOf(row), row.ToString())).ToArray(), token);
 
     internal static async Task<QueueAlbumExpansionPlan?> ExpandAlbumAsync(QueueObject album, IReadOnlyList<SongSearchObject> tracks)
     {
@@ -738,34 +717,54 @@ public partial class QueueViewModel : ObservableRecipient
     // Each track gets its own position, starting at the album's. Later rows move down to make room.
     private static async Task ReplaceAlbumRowsAsync(QueueObject album, IReadOnlyList<QueueObject> rows)
     {
+        await QueueAlbumExpansion.ApplyReplacementAsync(
+            Source,
+            trackSet,
+            album,
+            rows,
+            (albumHash, position, shift, accepted) => DatabaseService.ReplaceAlbumAsync(albumHash, position, shift, accepted),
+            QueueMutationGate,
+            (position, shift) => QueueCountersShifted?.Invoke(position, shift),
+            () => IsClosing);
+    }
+
+    private static async Task StopArtworkLoaderAsync()
+    {
+        var oldArtwork = artwork;
+        artwork = null;
+        if (oldArtwork != null) await oldArtwork.StopAsync();
+    }
+
+    public static async Task<QueueRestoreResult> RestoreFromBackupAsync(string zipPath)
+    {
+        bulkCancellation?.Cancel();
+        using var activity = ApplicationActivity.Gate.EnterWork();
+        try
+        {
+            return await QueueRestore.RestoreBackupAsync(
+                onStorageReplaced => DatabaseService.RestoreZip(zipPath, StopArtworkLoaderAsync, onStorageReplaced),
+                () => LoadSaveQueueLockedAsync(rethrowOnError: true),
+                QueueMutationGate,
+                restoring => IsRestoring = restoring,
+                onPostSwapReloadFailed: () =>
+                {
+                    Source.Clear();
+                    trackSet.Clear();
+                });
+        }
+        finally
+        {
+            if (artwork == null && !IsClosing && Source.Count > 0) _ = Artwork;
+        }
+    }
+
+    public static async Task LoadSaveQueue()
+    {
+        using var activity = ApplicationActivity.Gate.EnterWork();
         await QueueMutationGate.WaitAsync();
         try
         {
-            if (IsClosing) return;
-            var index = Source.IndexOf(album);
-            if (index < 0) return;
-            var position = album.QueueCounter ?? index;
-            var hashes = new HashSet<string>(trackSet, StringComparer.Ordinal);
-            var accepted = rows.Where(row => hashes.Add(GetHash(row))).ToArray();
-            for (var i = 0; i < accepted.Length; i++) accepted[i].QueueCounter = position + i;
-            var shift = Math.Max(0, accepted.Length - 1);
-            // Queue the storage transaction, then make the same change before yielding. Additions and conversions that run
-            // during the write then use the new positions, and their writes follow this one.
-            var write = DatabaseService.ReplaceAlbumAsync(GetHash(album), position, shift, accepted.Select(row => (GetHash(row), row.ToString())).ToArray());
-            trackSet.Remove(GetHash(album));
-            Source.RemoveAt(index);
-            if (shift > 0)
-            {
-                foreach (var row in Source)
-                    if (row.QueueCounter > position) row.QueueCounter += shift;
-                QueueCountersShifted?.Invoke(position, shift);
-            }
-            foreach (var row in accepted)
-            {
-                trackSet.Add(GetHash(row));
-                Source.Insert(index++, row);
-            }
-            await write;
+            await LoadSaveQueueLockedAsync(rethrowOnError: false);
         }
         finally
         {
@@ -773,23 +772,27 @@ public partial class QueueViewModel : ObservableRecipient
         }
     }
 
-    public static async Task LoadSaveQueue() 
+    private static async Task<QueueRestoreResult> LoadSaveQueueLockedAsync(bool rethrowOnError)
     {
-        using var activity = ApplicationActivity.Gate.EnterWork();
-        await QueueMutationGate.WaitAsync();
         try
         {
-            Source.Clear();
-            trackSet.Clear();
             var items = await DatabaseService.LoadQueueJSON();
             var sortedList = new List<(string Hash, SongSearchObject Song)>();
+            var skipped = 0;
 
             foreach (var item in items)
             {
                 var saved = await Task.Run(() => QueueObject.ParseSaved(item.Value));
-                if (saved == null) continue;
+                if (saved == null)
+                {
+                    skipped++;
+                    continue;
+                }
                 sortedList.Add((item.Key, saved));
             }
+
+            Source.Clear();
+            trackSet.Clear();
 
             foreach (var pair in sortedList.OrderBy(pair => pair.Song.QueueCounter).ThenBy(pair => pair.Hash, StringComparer.Ordinal))
             {
@@ -797,8 +800,13 @@ public partial class QueueViewModel : ObservableRecipient
                 var localFile = song.Source == SourceIds.Local ? QueueRestore.CurrentLocalFile(song, LocalExplorerViewModel.ParseFile) : null;
                 if (localFile != null) song = localFile;
                 song.LocalBitmapImage = UnloadedPlaceholder;
-                var queueObj = Admit(song, persist: false);
-                if (queueObj != null && localFile != null)
+                var queueObj = Admit(song, persist: false, persistedHash: pair.Hash);
+                if (queueObj == null)
+                {
+                    skipped++;
+                    continue;
+                }
+                if (localFile != null)
                 {
                     var path = song.Id;
                     _ = Task.Run(async () =>
@@ -814,14 +822,14 @@ public partial class QueueViewModel : ObservableRecipient
                     });
                 }
             }
-            Serilog.Log.Information("Queue restored with {ItemCount} items", Source.Count);
-        } catch (Exception ex)
+            Serilog.Log.Information("Queue restored with {ItemCount} items ({SkippedCount} skipped)", Source.Count, skipped);
+            return new QueueRestoreResult(true, Source.Count, skipped, null);
+        }
+        catch (Exception ex)
         {
             Serilog.Log.Error(ex, "Queue restore failed; some items may be missing");
-        }
-        finally
-        {
-            QueueMutationGate.Release();
+            if (rethrowOnError) throw;
+            return new QueueRestoreResult(false, Source.Count, 0, ex.Message);
         }
     }
 }
