@@ -253,7 +253,7 @@
                     AutomationProperties.AutomationId="ConvertDialogOpenButton"
                     AutomationProperties.Name="Convert"
                     Click="ConvertDialogOpenButton_OnClick"
-                    ToolTipService.ToolTip="Convert tracks to other sources or view last summary">
+                    ToolTipService.ToolTip="Convert tracks to other sources or view conversion summary">
                     <SplitButton.Flyout>
                         <MenuFlyout x:Name="ConvertHistoryFlyout" Placement="Bottom">
                             <MenuFlyoutItem
@@ -261,7 +261,7 @@
                                 AutomationProperties.AutomationId="LastConversionResultsMenuItem"
                                 Click="LastConversionResultsMenuItem_Click"
                                 IsEnabled="False"
-                                Text="No recent summary">
+                                Text="No conversion summary">
                                 <MenuFlyoutItem.Icon>
                                     <FontIcon Glyph="&#xE81C;" />
                                 </MenuFlyoutItem.Icon>

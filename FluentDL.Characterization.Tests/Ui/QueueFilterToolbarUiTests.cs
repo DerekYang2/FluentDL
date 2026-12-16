@@ -122,12 +122,12 @@ public class QueueFilterToolbarUiTests
                 Assert.IsNull(TryFind(dev, cf => cf.ByAutomationId("OutputComboBox")),
                     "Zero-match primary Convert click must not open ConversionDialog.");
 
-                // Dropdown Last summary must remain enabled and reopen the summary.
+                // Dropdown Conversion summary must remain enabled and reopen the summary.
                 var split = Find(dev, "ConvertDialogOpenButton");
                 split.Patterns.ExpandCollapse.Pattern.Expand();
                 var lastSummary = Find(dev, "LastConversionResultsMenuItem", DefaultTimeout);
-                Assert.AreEqual("Last summary", Text(lastSummary));
-                Assert.IsTrue(lastSummary.IsEnabled, "Last summary must remain accessible under a zero-match filter.");
+                Assert.AreEqual("Conversion summary", Text(lastSummary));
+                Assert.IsTrue(lastSummary.IsEnabled, "Conversion summary must remain accessible under a zero-match filter.");
                 Invoke(lastSummary);
                 Find(dev, "ConversionTabView", DefaultTimeout);
                 CloseDialog(dev);

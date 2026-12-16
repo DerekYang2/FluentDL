@@ -708,16 +708,16 @@ public partial class QueueViewModel : ObservableRecipient
     }
 
     /// <summary>Replaces <paramref name="album"/> with the rows it downloaded into, in album order.</summary>
-    public static async Task ReplaceWithMany(QueueObject album, IReadOnlyList<QueueObject> rows)
+    public static async Task<QueueObject[]?> ReplaceWithMany(QueueObject album, IReadOnlyList<QueueObject> rows)
     {
         using var activity = ApplicationActivity.Gate.EnterWork();
-        await ReplaceAlbumRowsAsync(album, rows);
+        return await ReplaceAlbumRowsAsync(album, rows);
     }
 
     // Each track gets its own position, starting at the album's. Later rows move down to make room.
-    private static async Task ReplaceAlbumRowsAsync(QueueObject album, IReadOnlyList<QueueObject> rows)
+    private static async Task<QueueObject[]?> ReplaceAlbumRowsAsync(QueueObject album, IReadOnlyList<QueueObject> rows)
     {
-        await QueueAlbumExpansion.ApplyReplacementAsync(
+        return await QueueAlbumExpansion.ApplyReplacementAsync(
             Source,
             trackSet,
             album,
