@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
@@ -70,8 +69,8 @@ public sealed partial class QueuePage : Page
     private bool albumExpansionBusy;
     private bool updatingPreviewLayout;
 
-    // Conversion results for the last run, keyed by (original queue index, album track order).
-    private readonly ConcurrentDictionary<(int Queue, int Track), ConversionResultEntry> conversionResults = new();
+    // Session ledger of the latest conversion or download results for all currently badged queue rows.
+    private readonly QueueConversionHistory conversionResults = new();
     private readonly ConversionRollbackState conversionRollbackState = new();
     private readonly HashSet<QueueObject> pendingConversionRows = new(ReferenceEqualityComparer.Instance);
 
@@ -402,8 +401,8 @@ public sealed partial class QueuePage : Page
         AutomationProperties.SetHelpText(QueueFilterButton, filter.IsEmpty ? "" : $"Active filters: {filter.ActiveCount}");
         ToolTipService.SetToolTip(ConvertDialogOpenButton,
             filter.IsEmpty
-                ? "Convert tracks to other sources or view last summary"
-                : "Convert shown tracks to other sources or view last summary");
+                ? "Convert tracks to other sources or view conversion summary"
+                : "Convert shown tracks to other sources or view conversion summary");
         ToolTipService.SetToolTip(DownloadAllButton, filter.IsEmpty ? "Download all tracks in queue" : "Download shown tracks");
         CreatePlaylistMenuItem.Text = filter.IsEmpty ? "Upload playlist" : "Upload shown tracks";
         ToolTipService.SetToolTip(ClearButton, filter.IsEmpty ? "Clear the queue" : "Clear shown items");
@@ -495,7 +494,7 @@ public sealed partial class QueuePage : Page
     {
         var hasResults = !conversionResults.IsEmpty;
         LastConversionResultsMenuItem.IsEnabled = hasResults && !IsQueueBusy;
-        LastConversionResultsMenuItem.Text = hasResults ? "Last summary" : "No recent summary";
+        LastConversionResultsMenuItem.Text = hasResults ? "Conversion summary" : "No conversion summary";
     }
 
     private void RefreshQueueSummary()
@@ -794,7 +793,8 @@ public sealed partial class QueuePage : Page
                 ShowInfoBar(InfoBarSeverity.Informational, "The album was removed while its tracks were loading. No tracks were added.");
                 return;
             }
-            QueueConversionRollback.OnRowsRemovedFromQueue(conversionResults.Values, new[] { album });
+            conversionResults.OnRowsRemoved(new[] { album });
+            UpdateLastResultsMenuState();
             if (selected && plan.Rows.FirstOrDefault(IsShown) is { } firstShown)
             {
                 CustomListView.SelectedItem = firstShown;
@@ -898,7 +898,10 @@ public sealed partial class QueuePage : Page
 
         var removedRow = await QueueViewModel.Remove(selectedSong);
         if (removedRow != null)
-            QueueConversionRollback.OnRowsRemovedFromQueue(conversionResults.Values, new[] { removedRow });
+        {
+            conversionResults.OnRowsRemoved(new[] { removedRow });
+            UpdateLastResultsMenuState();
+        }
         if (QueueViewModel.Source.Count == 0) ClearConversionSummary();
         PreviewPanel.Clear();
     }
@@ -1046,7 +1049,8 @@ public sealed partial class QueuePage : Page
             }
 
             var deletionCount = await QueueViewModel.RemoveRowsAsync(rowsToRemove);
-            QueueConversionRollback.OnRowsRemovedFromQueue(conversionResults.Values, rowsToRemove);
+            conversionResults.OnRowsRemoved(rowsToRemove);
+            UpdateLastResultsMenuState();
             if (QueueViewModel.Source.Count == 0) ClearConversionSummary();
             ShowInfoBar(InfoBarSeverity.Informational, $"Cleared {deletionCount} items");
         }
@@ -1638,8 +1642,7 @@ public sealed partial class QueuePage : Page
     /// downloaded track, or the streaming track with an error badge for one that failed, so it can be retried. Each
     /// result is reported with its place in the album.
     /// </summary>
-    private async Task DownloadQueuedAlbumAsync(QueueObject row, string directory, IProgress<ProgressData> progress,
-        Action<StatusLevel, SongSearchObject, string?, int> callback)
+    private async Task<bool> DownloadQueuedAlbumAsync(QueueObject row, string directory, IProgress<ProgressData> progress, int queueIndex)
     {
         var album = (AlbumSearchObject)QueueObject.Unwrap(row);
         List<AlbumTrackDownloadOutcome> outcomes;
@@ -1650,56 +1653,70 @@ public sealed partial class QueuePage : Page
         catch (Exception ex)
         {
             Serilog.Log.Warning(ex, "Queued album download failed");
-            callback(StatusLevel.Error, row, null, 0);
+            conversionResults.Record(row, new ConversionResultEntry(StatusLevel.Error, row, (queueIndex, 0)), liveRow: row);
             await RunOnUiAsync(() =>
             {
                 row.ConversionStatus = QueueConversionStatus.Error;
                 ShowInfoBar(InfoBarSeverity.Error, $"{row.Title}: {ex.Message}", 5);
             });
-            return;
+            return true;
         }
 
+        var recorded = false;
         var done = new TaskCompletionSource();
         if (!dispatcherQueue.TryEnqueue(async () =>
         {
             try
             {
-                var entries = new List<(int Order, SongSearchObject Song, QueueConversionStatus Status)>();
+                var entries = new List<(int Order, StatusLevel Level, SongSearchObject Song, QueueConversionStatus Status)>();
                 foreach (var resolved in QueueAlbumDownload.Resolve(outcomes, LocalExplorerViewModel.ParseFile))
                 {
-                    var outcome = outcomes[resolved.Order];
                     if (resolved.Song.Source == SourceIds.Local)
                         resolved.Song.LocalBitmapImage = await LocalExplorerViewModel.GetBitmapImageAsync(resolved.Song.Id);
-                    // List the downloaded file with its embedded cover. The online track's cover leaves the shared
-                    // cache once the album row is replaced, and the summary shows cached artwork only.
-                    callback(resolved.Level, resolved.Level == StatusLevel.Error ? outcome.Track : resolved.Song, resolved.Level == StatusLevel.Error
-                        ? outcome.Error ?? "The downloaded audio file could not be read. The source track was kept for retry."
-                        : outcome.Path, resolved.Order);
                     var status = QueueObject.ToConversionStatus(resolved.Level);
-                    entries.Add((resolved.Order, resolved.Song, status));
+                    entries.Add((resolved.Order, resolved.Level, resolved.Song, status));
                 }
                 if (entries.Count == 0)
                 {
                     row.ConversionStatus = QueueConversionStatus.Error;
+                    conversionResults.Record(row, new ConversionResultEntry(StatusLevel.Error, row, (queueIndex, 0)), liveRow: row);
+                    recorded = true;
                     return;
                 }
 
-                var rows = new List<QueueObject>();
+                var createdItems = new List<(int Order, StatusLevel Level, QueueObject Row)>();
                 foreach (var entry in entries.OrderBy(e => e.Order))
                 {
                     // ReplaceWithMany gives each track its own position.
                     var created = await QueueViewModel.CreateQueueObject(entry.Song, row.QueueCounter) ?? new QueueObject(entry.Song);
                     created.ConversionStatus = entry.Status;
-                    rows.Add(created);
+                    createdItems.Add((entry.Order, entry.Level, created));
                 }
+                var rows = createdItems.Select(item => item.Row).ToList();
                 if (queueFilterView != null && queueFilterView.IsShown(row))
                     queueFilterView.PinRows(rows);
-                await QueueViewModel.ReplaceWithMany(row, rows);
+                var accepted = await QueueViewModel.ReplaceWithMany(row, rows);
+                if (accepted != null)
+                {
+                    var acceptedSet = new HashSet<QueueObject>(accepted, ReferenceEqualityComparer.Instance);
+                    var trackEntries = new List<(ConversionResultEntry Entry, QueueObject? TrackedRow)>(createdItems.Count);
+                    foreach (var item in createdItems)
+                    {
+                        var trackedRow = acceptedSet.Contains(item.Row)
+                            ? item.Row
+                            : QueueViewModel.Source.FirstOrDefault(existing => QueueTrackReplacement.KeyOf(existing) == QueueTrackReplacement.KeyOf(item.Row));
+                        trackEntries.Add((new ConversionResultEntry(item.Level, item.Row, (queueIndex, item.Order)), trackedRow));
+                    }
+                    conversionResults.RecordAlbumDownload(row, trackEntries);
+                    recorded = trackEntries.Count > 0;
+                }
             }
             catch (Exception ex)
             {
                 Serilog.Log.Error(ex, "Could not show the downloaded album's tracks in the queue");
                 row.ConversionStatus = QueueConversionStatus.Warning;
+                conversionResults.Record(row, new ConversionResultEntry(StatusLevel.Warning, row, (queueIndex, 0)), liveRow: row);
+                recorded = true;
                 ShowInfoBar(InfoBarSeverity.Error, $"Could not update the downloaded album in the queue: {ex.Message}. Restart FluentDL to reload the saved queue.", 10);
             }
             finally
@@ -1708,6 +1725,7 @@ public sealed partial class QueuePage : Page
             }
         })) throw new InvalidOperationException("The queue window is no longer available.");
         await done.Task;
+        return recorded;
     }
 
     private Task ConversionTask(IEnumerable<string> selectedSources, string outputSource) =>
@@ -1785,15 +1803,19 @@ public sealed partial class QueuePage : Page
         using var conversionCancellation = new CancellationTokenSource();
         cancellationTokenSource = conversionCancellation;
 
-        // Clear the conversion results; leave prior row statuses intact until a worker produces an outcome for each row.
-        ClearConversionSummary();
-        ViewModel.SuccessCount = ViewModel.WarningCount = ViewModel.ErrorCount = 0; // Reset the counts
+        // Keep active badged results from earlier runs in the session summary, dropping only already-undone entries.
+        conversionResults.BeginRun(QueueViewModel.Source);
+        var recordedInRun = 0;
+        pendingConversionRows.Clear();
+        ConversionRollbackErrorBar.IsOpen = false;
+        UpdateLastResultsMenuState();
 
-        void conversionUpdateCallback(StatusLevel level, SongSearchObject song, (int Queue, int Track) order, bool usedLlm = false)
+        void conversionUpdateCallback(QueueObject sourceRow, StatusLevel level, SongSearchObject item, (int Queue, int Track) order, bool usedLlm = false)
         {
             if (level is not (StatusLevel.Success or StatusLevel.Warning or StatusLevel.Error))
                 throw new Exception("Unspecified severity in callback");
-            conversionResults[order] = new ConversionResultEntry(level, song, order, usedLlm);
+            conversionResults.Record(sourceRow, new ConversionResultEntry(level, item, order, usedLlm), liveRow: sourceRow);
+            Interlocked.Exchange(ref recordedInRun, 1);
         }
 
         // For to local output. Each album counts as its tracks.
@@ -1848,7 +1870,7 @@ public sealed partial class QueuePage : Page
                 var song = x.Song;
                 var index = x.OriginalIndex;
                 void Report(StatusLevel level, SongSearchObject result, string? location = null) =>
-                    conversionUpdateCallback(level, result, (index, 0));
+                    conversionUpdateCallback(song, level, result, (index, 0));
                 var outcome = new QueueConversionOutcome(Report);
                 try
                 {
@@ -1864,8 +1886,8 @@ public sealed partial class QueuePage : Page
                     string? fileLocation = null;
                     if (outputSource == SourceIds.Local && song.IsAlbum)
                     {
-                        await DownloadQueuedAlbumAsync(song, directory, progress,
-                            (level, track, _, order) => conversionUpdateCallback(level, track, (index, order)));
+                        if (await DownloadQueuedAlbumAsync(song, directory, progress, index))
+                            Interlocked.Exchange(ref recordedInRun, 1);
                         return;
                     }
                     if (outputSource == SourceIds.Local)
@@ -1924,17 +1946,21 @@ public sealed partial class QueuePage : Page
                                             if (merged) queueFilterView?.PinAndShow(replacement.Row);
                                             else created.ConversionStatus = QueueObject.ToConversionStatus(badgeLevel);
                                             // List the downloaded file with its embedded cover alongside the original online track.
-                                            conversionResults[(index, 0)] = new ConversionResultEntry(
-                                                badgeLevel,
-                                                beforeItem: song,
-                                                afterQueueRow: created,
-                                                order: (index, 0),
-                                                mergedWithExisting: merged,
-                                                isLocalDownload: true,
-                                                initialRetainedRow: merged ? replacement.Row : null,
-                                                displacedRows: replacement.DisplacedRows,
-                                                rollbackState: conversionRollbackState,
-                                                usedLlm: outcome.UsedLlm);
+                                            conversionResults.Record(
+                                                song,
+                                                new ConversionResultEntry(
+                                                    badgeLevel,
+                                                    beforeItem: song,
+                                                    afterQueueRow: created,
+                                                    order: (index, 0),
+                                                    mergedWithExisting: merged,
+                                                    isLocalDownload: true,
+                                                    initialRetainedRow: merged ? replacement.Row : null,
+                                                    displacedRows: replacement.DisplacedRows,
+                                                    rollbackState: conversionRollbackState,
+                                                    usedLlm: outcome.UsedLlm),
+                                                liveRow: merged ? null : created);
+                                            Interlocked.Exchange(ref recordedInRun, 1);
                                         }
                                     }
                                     else // Can happen when trying to parse opus files or when download failed
@@ -1965,21 +1991,25 @@ public sealed partial class QueuePage : Page
                                         if (replacement.KeptProtectedHidden) protectedHiddenRows?.Add(replacement.Row);
                                         if (merged) queueFilterView?.PinAndShow(replacement.Row);
                                         else created.ConversionStatus = QueueObject.ToConversionStatus(badgeLevel);
-                                        conversionResults[(index, 0)] = new ConversionResultEntry(
-                                            badgeLevel,
-                                            beforeItem: song,
-                                            afterQueueRow: created,
-                                            order: (index, 0),
-                                            mergedWithExisting: merged,
-                                            isLocalDownload: false,
-                                            initialRetainedRow: merged ? replacement.Row : null,
-                                            displacedRows: replacement.DisplacedRows,
-                                            rollbackState: conversionRollbackState,
-                                            usedLlm: usedLlm);
+                                        conversionResults.Record(
+                                            song,
+                                            new ConversionResultEntry(
+                                                badgeLevel,
+                                                beforeItem: song,
+                                                afterQueueRow: created,
+                                                order: (index, 0),
+                                                mergedWithExisting: merged,
+                                                isLocalDownload: false,
+                                                initialRetainedRow: merged ? replacement.Row : null,
+                                                displacedRows: replacement.DisplacedRows,
+                                                rollbackState: conversionRollbackState,
+                                                usedLlm: usedLlm),
+                                            liveRow: merged ? null : created);
+                                        Interlocked.Exchange(ref recordedInRun, 1);
                                     }
                                     else
                                     {
-                                        conversionUpdateCallback(badgeLevel, created ?? newSongObj, (index, 0), usedLlm);
+                                        conversionUpdateCallback(song, badgeLevel, created ?? newSongObj, (index, 0), usedLlm);
                                     }
                                 }
                             }
@@ -2057,7 +2087,8 @@ public sealed partial class QueuePage : Page
             ForceHideInfoBar();
             UpdateLastResultsMenuState();
 
-            await ShowConversionDialog();
+            if (!conversionResults.IsEmpty && Volatile.Read(ref recordedInRun) != 0)
+                await ShowConversionDialog();
         }
     }
 
@@ -2118,7 +2149,7 @@ public sealed partial class QueuePage : Page
     private async void ConversionRollbackButton_Click(object sender, RoutedEventArgs e)
     {
         if (conversionRollbackState.IsBusy || (sender as FrameworkElement)?.Tag is not ConversionResultEntry entry || !entry.CanRollback) return;
-        if (!conversionResults.TryGetValue(entry.Order, out var current) || !ReferenceEquals(current, entry)) return;
+        if (!conversionResults.Contains(entry)) return;
         if (QueueViewModel.IsBulkAdding)
         {
             ShowConversionRollbackError(InfoBarSeverity.Warning, "Wait for tracks to finish being added to the queue.");
@@ -2136,6 +2167,15 @@ public sealed partial class QueuePage : Page
                 if (!QueueViewModel.IsClosing)
                     ShowConversionRollbackError(InfoBarSeverity.Warning, errorMessage ?? "Could not update this track in the queue.");
                 return;
+            }
+            if (conversionResults.OnRollbackToggled(QueueViewModel.Source))
+            {
+                var values = conversionResults.Values;
+                ViewModel.SuccessCount = values.Count(item => item.Level == StatusLevel.Success);
+                ViewModel.WarningCount = values.Count(item => item.Level == StatusLevel.Warning);
+                ViewModel.ErrorCount = values.Count(item => item.Level == StatusLevel.Error);
+                UpdateLastResultsMenuState();
+                RefreshConversionResults();
             }
             UpdateConversionRestoredBanner();
         }
@@ -2181,7 +2221,7 @@ public sealed partial class QueuePage : Page
         // Set items source based on selected tab
         if (selectedItem == SuccessTab)
         {
-            var items = OrderedConversionResults(conversionResults.Values, StatusLevel.Success);
+            var items = conversionResults.GetOrdered(QueueViewModel.Source, StatusLevel.Success);
             var llmCount = items.Count(entry => entry.UsedLlm);
             ConversionListView.ItemsSource = items;
             TabInfoBar.Severity = InfoBarSeverity.Success;
@@ -2192,7 +2232,7 @@ public sealed partial class QueuePage : Page
         }
         else if (selectedItem == WarningTab)
         {
-            var items = OrderedConversionResults(conversionResults.Values, StatusLevel.Warning);
+            var items = conversionResults.GetOrdered(QueueViewModel.Source, StatusLevel.Warning);
             var llmCount = items.Count(entry => entry.UsedLlm);
             ConversionListView.ItemsSource = items;
             TabInfoBar.Severity = InfoBarSeverity.Warning;
@@ -2203,7 +2243,7 @@ public sealed partial class QueuePage : Page
         }
         else if (selectedItem == ErrorTab)
         {
-            var items = OrderedConversionResults(conversionResults.Values, StatusLevel.Error);
+            var items = conversionResults.GetOrdered(QueueViewModel.Source, StatusLevel.Error);
             ConversionListView.ItemsSource = items;
             TabInfoBar.Severity = InfoBarSeverity.Error;
             TabInfoBar.Content = "Failed conversions";
@@ -2239,6 +2279,10 @@ public sealed partial class QueuePage : Page
         else if (ViewModel.ErrorCount > 0)
         {
             ConversionTabView.SelectedItem = ErrorTab;
+        }
+        else
+        {
+            ConversionTabView.SelectedItem = SuccessTab;
         }
 
         var hasComparisons = conversionResults.Values.Any(entry => entry.HasBefore);
