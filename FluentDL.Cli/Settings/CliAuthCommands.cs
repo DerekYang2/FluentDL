@@ -3,6 +3,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FluentDL.Cli.Audio;
+using FluentDL.Cli.Output;
 using FluentDL.Cli.Pipeline;
 using FluentDL.Core.Contracts.Services;
 using FluentDL.Core.Sources;
@@ -139,13 +140,15 @@ internal static class CliAuthCommands
         Func<ILocalSettingsService, TidalDownloadClient>? createTidalClient = null,
         Action<SpotifySource>? configureSpotifySource = null,
         Action<Uri>? openBrowser = null,
+        CliOutputContext? output = null,
         CancellationToken ct = default)
     {
+        var outputContext = output ?? CliOutputContext.Json;
         var getEnv = getEnvironmentVariable ?? Environment.GetEnvironmentVariable;
         var launchBrowser = openBrowser ?? TryOpenBrowser;
 
         if (options.Command == CliCommandKind.AuthStatus)
-            return await StatusAsync(options, stdout, stderr, getEnv);
+            return await StatusAsync(options, stdout, stderr, getEnv, outputContext);
 
         string path;
         try
@@ -155,19 +158,19 @@ internal static class CliAuthCommands
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException or InvalidOperationException)
         {
-            return Fail(stdout, stderr, ex is InvalidOperationException ? 1 : 2, ex.Message, options.AuthProvider);
+            return Fail(stdout, stderr, outputContext, ex is InvalidOperationException ? 1 : 2, ex.Message, options.AuthProvider);
         }
 
         return options.Command switch
         {
             CliCommandKind.AuthLogin => options.AuthProvider switch
             {
-                SourceIds.Tidal => await LoginTidalAsync(options, path, stdout, stderr, openStdin, createTidalClient, launchBrowser, ct),
-                SourceIds.Spotify => await LoginSpotifyAsync(options, path, stdout, stderr, getEnv, configureSpotifySource, launchBrowser, ct),
-                _ => Fail(stdout, stderr, 2, $"Unsupported auth provider '{options.AuthProvider}'. Supported: tidal, spotify.", options.AuthProvider),
+                SourceIds.Tidal => await LoginTidalAsync(options, path, stdout, stderr, openStdin, createTidalClient, launchBrowser, outputContext, ct),
+                SourceIds.Spotify => await LoginSpotifyAsync(options, path, stdout, stderr, getEnv, configureSpotifySource, launchBrowser, outputContext, ct),
+                _ => Fail(stdout, stderr, outputContext, 2, $"Unsupported auth provider '{options.AuthProvider}'. Supported: tidal, spotify.", options.AuthProvider),
             },
-            CliCommandKind.AuthLogout => Logout(options.AuthProvider, path, stdout, stderr),
-            _ => Fail(stdout, stderr, 2, "Unknown auth subcommand."),
+            CliCommandKind.AuthLogout => Logout(options.AuthProvider, path, stdout, stderr, outputContext),
+            _ => Fail(stdout, stderr, outputContext, 2, "Unknown auth subcommand."),
         };
     }
 
@@ -179,6 +182,7 @@ internal static class CliAuthCommands
         Func<TextReader>? openStdin,
         Func<ILocalSettingsService, TidalDownloadClient>? createTidalClient,
         Action<Uri> launchBrowser,
+        CliOutputContext output,
         CancellationToken ct)
     {
         try
@@ -211,14 +215,20 @@ internal static class CliAuthCommands
             }
 
             if (string.IsNullOrWhiteSpace(callbackUrl))
-                return Fail(stdout, stderr, 2, "No TIDAL redirect URL was provided.", SourceIds.Tidal, path);
+                return Fail(stdout, stderr, output, 2, "No TIDAL redirect URL was provided.", SourceIds.Tidal, path);
 
             await client.FinishLoginAsync(login, callbackUrl.Trim(), ct);
             var account = await client.GetAccountNameAsync(ct);
             if (!await client.HasSessionAsync())
-                return Fail(stdout, stderr, 1, "TIDAL session could not be verified after sign-in.", SourceIds.Tidal, path);
+                return Fail(stdout, stderr, output, 1, "TIDAL session could not be verified after sign-in.", SourceIds.Tidal, path);
 
             settings.CommitKey(SettingKeys.TidalDownloadSession);
+
+            if (output.UsePretty)
+            {
+                PrettyFormatter.WriteAuthLogin(stdout, SourceIds.Tidal, path, account, output);
+                return 0;
+            }
 
             var result = new JsonObject
             {
@@ -234,23 +244,23 @@ internal static class CliAuthCommands
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            return Fail(stdout, stderr, 130, "TIDAL sign-in cancelled.", SourceIds.Tidal, path);
+            return Fail(stdout, stderr, output, 130, "TIDAL sign-in cancelled.", SourceIds.Tidal, path);
         }
         catch (OperationCanceledException)
         {
-            return Fail(stdout, stderr, 1, "TIDAL sign-in request timed out.", SourceIds.Tidal, path);
+            return Fail(stdout, stderr, output, 1, "TIDAL sign-in request timed out.", SourceIds.Tidal, path);
         }
         catch (KeyNotFoundException)
         {
-            return Fail(stdout, stderr, 1, "TIDAL returned an unexpected OAuth response format.", SourceIds.Tidal, path);
+            return Fail(stdout, stderr, output, 1, "TIDAL returned an unexpected OAuth response format.", SourceIds.Tidal, path);
         }
         catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidDataException)
         {
-            return Fail(stdout, stderr, 1, ex.Message, SourceIds.Tidal, path);
+            return Fail(stdout, stderr, output, 1, ex.Message, SourceIds.Tidal, path);
         }
         catch (Exception ex)
         {
-            return Fail(stdout, stderr, 1, $"TIDAL sign-in failed ({ex.GetType().Name}).", SourceIds.Tidal, path);
+            return Fail(stdout, stderr, output, 1, $"TIDAL sign-in failed ({ex.GetType().Name}).", SourceIds.Tidal, path);
         }
     }
 
@@ -262,6 +272,7 @@ internal static class CliAuthCommands
         Func<string, string?> getEnv,
         Action<SpotifySource>? configureSpotifySource,
         Action<Uri> launchBrowser,
+        CliOutputContext output,
         CancellationToken ct)
     {
         try
@@ -292,6 +303,7 @@ internal static class CliAuthCommands
                 return Fail(
                     stdout,
                     stderr,
+                    output,
                     2,
                     "Spotify client ID and secret are required. Run 'fluentdl-cli config set spotify-client-id <id>' and 'fluentdl-cli config set spotify-client-secret --stdin' first (or set FLUENTDL_SPOTIFY_CLIENT_ID and FLUENTDL_SPOTIFY_CLIENT_SECRET).",
                     SourceIds.Spotify,
@@ -339,6 +351,7 @@ internal static class CliAuthCommands
                     return Fail(
                         stdout,
                         stderr,
+                        output,
                         1,
                         "Could not verify Spotify developer credentials (rejected by Spotify or catalog check failed). Verify spotify-client-id and spotify-client-secret.",
                         SourceIds.Spotify,
@@ -350,11 +363,17 @@ internal static class CliAuthCommands
                 {
                     var detail = spotify.LastAuthorizationFailure
                         ?? "Spotify sign-in did not complete (cancelled, timed out, or missing playlist permissions).";
-                    return Fail(stdout, stderr, 1, detail, SourceIds.Spotify, path);
+                    return Fail(stdout, stderr, output, 1, detail, SourceIds.Spotify, path);
                 }
             }
 
             settings.CommitKey(SettingKeys.SpotifyUserSession);
+
+            if (output.UsePretty)
+            {
+                PrettyFormatter.WriteAuthLogin(stdout, SourceIds.Spotify, path, spotify.UserAccountId, output);
+                return 0;
+            }
 
             var result = new JsonObject
             {
@@ -370,23 +389,23 @@ internal static class CliAuthCommands
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
-            return Fail(stdout, stderr, 130, "Spotify sign-in cancelled.", SourceIds.Spotify, path);
+            return Fail(stdout, stderr, output, 130, "Spotify sign-in cancelled.", SourceIds.Spotify, path);
         }
         catch (OperationCanceledException)
         {
-            return Fail(stdout, stderr, 1, "Spotify sign-in request timed out.", SourceIds.Spotify, path);
+            return Fail(stdout, stderr, output, 1, "Spotify sign-in request timed out.", SourceIds.Spotify, path);
         }
         catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidDataException)
         {
-            return Fail(stdout, stderr, 1, ex.Message, SourceIds.Spotify, path);
+            return Fail(stdout, stderr, output, 1, ex.Message, SourceIds.Spotify, path);
         }
         catch (Exception ex)
         {
-            return Fail(stdout, stderr, 1, $"Spotify sign-in failed ({ex.GetType().Name}).", SourceIds.Spotify, path);
+            return Fail(stdout, stderr, output, 1, $"Spotify sign-in failed ({ex.GetType().Name}).", SourceIds.Spotify, path);
         }
     }
 
-    private static int Logout(string? provider, string path, TextWriter stdout, TextWriter stderr)
+    private static int Logout(string? provider, string path, TextWriter stdout, TextWriter stderr, CliOutputContext output)
     {
         string[] keysToRemove = provider switch
         {
@@ -396,7 +415,7 @@ internal static class CliAuthCommands
         };
 
         if (keysToRemove.Length == 0)
-            return Fail(stdout, stderr, 2, $"Unsupported auth provider '{provider}'. Supported: tidal, spotify.", provider);
+            return Fail(stdout, stderr, output, 2, $"Unsupported auth provider '{provider}'. Supported: tidal, spotify.", provider);
 
         var removed = false;
         try
@@ -416,7 +435,13 @@ internal static class CliAuthCommands
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException or System.Text.Json.JsonException)
         {
-            return Fail(stdout, stderr, 1, ex.Message, provider, path);
+            return Fail(stdout, stderr, output, 1, ex.Message, provider, path);
+        }
+
+        if (output.UsePretty)
+        {
+            PrettyFormatter.WriteAuthLogout(stdout, provider!, path, removed, output);
+            return 0;
         }
 
         return Write(stdout, 0, new JsonObject
@@ -432,7 +457,8 @@ internal static class CliAuthCommands
         CliOptions options,
         TextWriter stdout,
         TextWriter stderr,
-        Func<string, string?> getEnv)
+        Func<string, string?> getEnv,
+        CliOutputContext output)
     {
         CliSettingsService settings;
         try
@@ -441,10 +467,16 @@ internal static class CliAuthCommands
         }
         catch (Exception ex)
         {
-            return Fail(stdout, stderr, 1, ex.Message, path: options.SettingsPath ?? getEnv(CliConfigStore.SettingsPathEnvironmentVariable));
+            return Fail(stdout, stderr, output, 1, ex.Message, path: options.SettingsPath ?? getEnv(CliConfigStore.SettingsPathEnvironmentVariable));
         }
 
         var report = await settings.BuildCheckReportAsync(ffmpegAvailable: false);
+        if (output.UsePretty)
+        {
+            PrettyFormatter.WriteAuthStatus(stdout, report, output);
+            return 0;
+        }
+
         var envArray = new JsonArray();
         if (report.EnvironmentOverrides is not null)
         {
@@ -524,8 +556,21 @@ internal static class CliAuthCommands
         }
     }
 
-    private static int Fail(TextWriter stdout, TextWriter stderr, int exitCode, string message, string? provider = null, string? path = null)
+    private static int Fail(
+        TextWriter stdout,
+        TextWriter stderr,
+        CliOutputContext output,
+        int exitCode,
+        string message,
+        string? provider = null,
+        string? path = null)
     {
+        if (output.UsePretty)
+        {
+            PrettyFormatter.WriteError(stderr, message, output);
+            return exitCode;
+        }
+
         stderr.WriteLine($"[fluentdl-cli] {message}");
         var json = new JsonObject { ["ok"] = false };
         if (provider is not null)

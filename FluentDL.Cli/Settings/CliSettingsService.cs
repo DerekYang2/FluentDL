@@ -28,6 +28,7 @@ public static class CliSettingKeys
     public const string ReplayGainAutoApply = "replaygain_auto_apply";
     public const string ReplayGainOffset = "replaygain_offset";
     public const string ReplayGainPreventClipping = "replaygain_prevent_clipping";
+    public const string OutputFormat = "cli_output_format";
 }
 
 public static class SettingsSourceKinds

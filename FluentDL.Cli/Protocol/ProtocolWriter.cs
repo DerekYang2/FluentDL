@@ -4,9 +4,19 @@ using System.Text.Json.Serialization;
 
 namespace FluentDL.Cli.Protocol;
 
+/// <summary>Optional sink for rendering <see cref="ProtocolEvent"/> instances in non-JSONL modes.</summary>
+public interface IProtocolEventSink
+{
+    void OnEvent(ProtocolEvent evt);
+    void SetBatchItems(IReadOnlyList<DownloadTrackItem> items) { }
+    void WriteSummary(bool dryRun) { }
+    void ClearTransientLine() { }
+}
+
 /// <summary>
-/// Thread-safe JSONL writer for batch download progress events on stdout.
-/// Writes one compact JSON object per line and flushes immediately.
+/// Thread-safe event writer for batch download progress events on stdout.
+/// By default writes one compact JSON object per line and flushes immediately; when constructed with an
+/// <see cref="IProtocolEventSink"/>, delegates rendering (for example interactive TTY pretty output).
 /// </summary>
 public sealed class ProtocolWriter
 {
@@ -18,13 +28,30 @@ public sealed class ProtocolWriter
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    private readonly TextWriter _output;
+    private readonly TextWriter? _output;
+    private readonly IProtocolEventSink? _sink;
     private readonly object _gate = new();
+
+    public bool IsPretty => _sink is not null;
 
     public ProtocolWriter(TextWriter output)
     {
         _output = output ?? throw new ArgumentNullException(nameof(output));
     }
+
+    public ProtocolWriter(IProtocolEventSink sink)
+    {
+        _sink = sink ?? throw new ArgumentNullException(nameof(sink));
+    }
+
+    public void SetBatchItems(IReadOnlyList<DownloadTrackItem> items) =>
+        _sink?.SetBatchItems(items);
+
+    public void WriteSummary(bool dryRun) =>
+        _sink?.WriteSummary(dryRun);
+
+    public void ClearTransientLine() =>
+        _sink?.ClearTransientLine();
 
     public void Status(string message) =>
         Write(new ProtocolEvent
@@ -72,10 +99,16 @@ public sealed class ProtocolWriter
 
     public void Write(ProtocolEvent evt)
     {
+        if (_sink is not null)
+        {
+            _sink.OnEvent(evt);
+            return;
+        }
+
         var line = JsonSerializer.Serialize(evt, WriteOptions);
         lock (_gate)
         {
-            _output.WriteLine(line);
+            _output!.WriteLine(line);
             _output.Flush();
         }
     }

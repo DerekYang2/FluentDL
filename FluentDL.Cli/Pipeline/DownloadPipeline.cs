@@ -117,7 +117,8 @@ public sealed class DownloadPipeline
                     ? $"No requested sources connected ({string.Join("; ", connectFailures)})."
                     : "No requested sources could connect.";
             _protocol.RunError(reason);
-            LogDiag(reason);
+            if (!_protocol.IsPretty)
+                LogDiag(reason);
             return 1;
         }
 

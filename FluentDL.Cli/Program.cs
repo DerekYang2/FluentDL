@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using FluentDL.Cli.Audio;
+using FluentDL.Cli.Output;
 using FluentDL.Cli.Pipeline;
 using FluentDL.Cli.Protocol;
 using FluentDL.Cli.Settings;
@@ -21,6 +22,10 @@ internal static class Program
 
     public static async Task<int> Main(string[] args)
     {
+        // Capture TTY state and console width BEFORE RunMainAsync redirects Console.Out to stderr.
+        var isStdoutRedirected = Console.IsOutputRedirected;
+        var detectedWidth = isStdoutRedirected ? null : CliOutputResolver.TryGetConsoleWidth();
+
         // Switch an interactive Windows console to UTF-8 (CP 65001) while running so raw UTF-8 writes to
         // OpenStandardOutput/Error display middle dots and non-ASCII track titles cleanly instead of CP437 mojibake.
         Encoding? previousOutputEncoding = null;
@@ -29,7 +34,7 @@ internal static class Program
         {
             try
             {
-                if (!Console.IsOutputRedirected || !Console.IsErrorRedirected)
+                if (!isStdoutRedirected || !Console.IsErrorRedirected)
                 {
                     previousOutputEncoding = Console.OutputEncoding;
                     Console.OutputEncoding = Utf8NoBom;
@@ -48,9 +53,11 @@ internal static class Program
             catch { }
         }
 
+        using var ansiScope = ConsoleAnsiScope.EnableIfInteractive(isStdoutRedirected);
+
         try
         {
-            return await RunMainAsync(args);
+            return await RunMainAsync(args, isStdoutRedirected, ansiScope.SupportsAnsi, detectedWidth);
         }
         finally
         {
@@ -65,7 +72,11 @@ internal static class Program
         }
     }
 
-    private static async Task<int> RunMainAsync(string[] args)
+    private static async Task<int> RunMainAsync(
+        string[] args,
+        bool isStdoutRedirected,
+        bool supportsAnsi,
+        int? detectedWidth)
     {
         // Capture raw stdout/stderr with UTF-8 (no BOM) and synchronize stderr/Console.Out/Console.Error so
         // third-party libraries can never pollute stdout's strict JSONL stream or interleave stderr writes.
@@ -92,13 +103,21 @@ internal static class Program
             return 0;
         }
 
+        var output = CliOutputResolver.Resolve(
+            options,
+            isStdoutRedirected,
+            supportsAnsi,
+            detectedWidth,
+            diagnostics: stderr);
+
         if (options.Command is CliCommandKind.ConfigPath or CliCommandKind.ConfigSet or CliCommandKind.ConfigUnset or CliCommandKind.ConfigShow or CliCommandKind.ConfigModels)
         {
             return await CliConfigCommands.RunAsync(
                 options,
                 stdout,
                 Console.Error,
-                openStdin: () => new StreamReader(Console.OpenStandardInput(), Utf8NoBom, detectEncodingFromByteOrderMarks: true));
+                openStdin: () => new StreamReader(Console.OpenStandardInput(), Utf8NoBom, detectEncodingFromByteOrderMarks: true),
+                output: output);
         }
 
         // Best-effort sweep of stale staging and settings-hive directories left behind by killed runs.
@@ -114,6 +133,7 @@ internal static class Program
 
         var wroteOutput = false;
         PlaylistProtocolWriter? activePlaylistJsonl = null;
+        PrettyDownloadSink? activeDownloadSink = null;
         Action<string> writeSingleJson = line =>
         {
             wroteOutput = true;
@@ -124,17 +144,19 @@ internal static class Program
         {
             return options.Command switch
             {
-                CliCommandKind.CheckSettings => await RunCheckSettingsAsync(options, stdout, Console.Error),
-                CliCommandKind.Download => await RunDownloadAsync(options, stdout, Console.Error, cts.Token),
+                CliCommandKind.CheckSettings => await RunCheckSettingsAsync(options, output, stdout, Console.Error),
+                CliCommandKind.Download => await RunDownloadAsync(options, output, stdout, Console.Error, sink => activeDownloadSink = sink, cts.Token),
                 CliCommandKind.Stream => await RunStreamAsync(options, writeSingleJson, Console.Error, cts.Token),
-                CliCommandKind.Search => await RunSearchAsync(options, writeSingleJson, Console.Error, cts.Token),
-                CliCommandKind.Match => await RunMatchAsync(options, writeSingleJson, Console.Error, cts.Token),
-                CliCommandKind.UpdateYtdlp => await RunUpdateYtdlpAsync(options, writeSingleJson, Console.Error, cts.Token),
-                CliCommandKind.PlaylistsList => await RunPlaylistsListAsync(options, writeSingleJson, Console.Error, cts.Token),
+                CliCommandKind.Search => await RunSearchAsync(options, output, writeSingleJson, stdout, Console.Error, cts.Token),
+                CliCommandKind.Match => await RunMatchAsync(options, output, writeSingleJson, stdout, Console.Error, cts.Token),
+                CliCommandKind.UpdateYtdlp => await RunUpdateYtdlpAsync(options, output, writeSingleJson, stdout, Console.Error, cts.Token),
+                CliCommandKind.PlaylistsList => await RunPlaylistsListAsync(options, output, writeSingleJson, stdout, Console.Error, cts.Token),
                 CliCommandKind.PlaylistsTracks => await RunPlaylistsTracksAsync(
                     options,
+                    output,
                     options.JsonLines ? (activePlaylistJsonl = new PlaylistProtocolWriter(stdout)) : null,
                     writeSingleJson,
+                    stdout,
                     Console.Error,
                     cts.Token),
                 CliCommandKind.AuthLogin or CliCommandKind.AuthLogout or CliCommandKind.AuthStatus =>
@@ -143,17 +165,29 @@ internal static class Program
                         stdout,
                         Console.Error,
                         openStdin: () => new StreamReader(Console.OpenStandardInput(), Utf8NoBom, detectEncodingFromByteOrderMarks: true),
+                        output: output,
                         ct: cts.Token),
                 _ => 2,
             };
         }
         catch (OperationCanceledException) when (cts.Token.IsCancellationRequested)
         {
-            Console.Error.WriteLine("[fluentdl-cli] Cancelled.");
+            activeDownloadSink?.ClearTransientLine();
+            if (output.UsePretty)
+                Console.Error.WriteLine(new AnsiStyle(output.UseColor).Yellow("Cancelled."));
+            else
+                Console.Error.WriteLine("[fluentdl-cli] Cancelled.");
             return 130;
         }
         catch (Exception ex)
         {
+            activeDownloadSink?.ClearTransientLine();
+            if (output.UsePretty)
+            {
+                PrettyFormatter.WriteError(Console.Error, ex.Message, output);
+                return 1;
+            }
+
             Console.Error.WriteLine($"[fluentdl-cli] Fatal error: {ex.Message}");
             if (options.Command == CliCommandKind.Download)
                 new ProtocolWriter(stdout).RunError(ex.Message);
@@ -187,7 +221,11 @@ internal static class Program
         }
     }
 
-    private static async Task<int> RunCheckSettingsAsync(CliOptions options, TextWriter stdout, TextWriter stderr)
+    private static async Task<int> RunCheckSettingsAsync(
+        CliOptions options,
+        CliOutputContext output,
+        TextWriter stdout,
+        TextWriter stderr)
     {
         CliSettingsService settings;
         try
@@ -196,7 +234,6 @@ internal static class Program
         }
         catch (Exception ex)
         {
-            stderr.WriteLine($"[fluentdl-cli] {ex.Message}");
             var ffmpegAvailable = CliAudioConverter.LocateFfmpegDirectory() is not null;
             var errorReport = new CheckSettingsReport(
                 Loaded: false,
@@ -209,24 +246,58 @@ internal static class Program
                 HasDownloadDirectory: false,
                 FfmpegAvailable: ffmpegAvailable,
                 EnvironmentOverrides: []);
-            stdout.WriteLine(JsonSerializer.Serialize(errorReport, PrettyJsonOptions));
+            if (output.UsePretty)
+            {
+                PrettyFormatter.WriteError(stderr, ex.Message, output);
+            }
+            else
+            {
+                stderr.WriteLine($"[fluentdl-cli] {ex.Message}");
+                stdout.WriteLine(JsonSerializer.Serialize(errorReport, PrettyJsonOptions));
+            }
             return 1;
         }
 
         var converter = new CliAudioConverter();
         await converter.InitializeAsync(settings);
         var report = await settings.BuildCheckReportAsync(converter.IsInitialized);
-        stdout.WriteLine(JsonSerializer.Serialize(report, PrettyJsonOptions));
+        if (output.UsePretty)
+            PrettyFormatter.WriteCheckSettings(stdout, report, output);
+        else
+            stdout.WriteLine(JsonSerializer.Serialize(report, PrettyJsonOptions));
         return 0;
     }
 
     private static async Task<int> RunDownloadAsync(
         CliOptions options,
+        CliOutputContext output,
         TextWriter stdout,
         TextWriter stderr,
+        Action<PrettyDownloadSink?> registerSink,
         CancellationToken ct)
     {
-        var protocol = new ProtocolWriter(stdout);
+        PrettyDownloadSink? prettySink = null;
+        ProtocolWriter protocol;
+        TextWriter diag;
+        if (output.UsePretty)
+        {
+            prettySink = new PrettyDownloadSink(stdout, stderr, output);
+            registerSink(prettySink);
+            protocol = new ProtocolWriter(prettySink);
+            diag = prettySink.WrapDiagnostics(stderr);
+        }
+        else
+        {
+            protocol = new ProtocolWriter(stdout);
+            diag = stderr;
+        }
+
+        void EmitRunError(string message)
+        {
+            protocol.RunError(message);
+            if (!output.UsePretty)
+                stderr.WriteLine($"[fluentdl-cli] {message}");
+        }
 
         DownloadBatchPayload? payload = null;
         List<ParsedDownloadUrl>? parsedUrls = null;
@@ -238,9 +309,7 @@ internal static class Program
             {
                 if (!DownloadInputResolver.TryParseUrl(rawUrl, out var parsed, out var urlError) || parsed is null)
                 {
-                    var message = urlError ?? $"Unsupported URL '{rawUrl}'.";
-                    protocol.RunError(message);
-                    stderr.WriteLine($"[fluentdl-cli] {message}");
+                    EmitRunError(urlError ?? $"Unsupported URL '{rawUrl}'.");
                     return 2;
                 }
                 parsedUrls.Add(parsed);
@@ -251,9 +320,7 @@ internal static class Program
                 && parsedUrls.Any(u => u.Kind == DownloadUrlKind.Track
                     && string.Equals(u.SourceId, SourceIds.YouTube, StringComparison.OrdinalIgnoreCase)))
             {
-                const string message = "YouTube track URL cannot be downloaded when --sources excludes youtube. Include 'youtube' in --sources or omit --sources.";
-                protocol.RunError(message);
-                stderr.WriteLine($"[fluentdl-cli] {message}");
+                EmitRunError("YouTube track URL cannot be downloaded when --sources excludes youtube. Include 'youtube' in --sources or omit --sources.");
                 return 2;
             }
         }
@@ -265,8 +332,7 @@ internal static class Program
             }
             catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or IOException or UnauthorizedAccessException or InvalidDataException or JsonException or ArgumentException or NotSupportedException)
             {
-                protocol.RunError($"Invalid --input file: {ex.Message}");
-                stderr.WriteLine($"[fluentdl-cli] Invalid --input file: {ex.Message}");
+                EmitRunError($"Invalid --input file: {ex.Message}");
                 return 2;
             }
         }
@@ -278,9 +344,7 @@ internal static class Program
         {
             if (!Console.IsInputRedirected)
             {
-                const string message = "Provide a URL, --title/--artist/--isrc, --input <file>, or pipe a JSON batch on stdin. Run 'fluentdl-cli --help' for examples.";
-                protocol.RunError(message);
-                stderr.WriteLine($"[fluentdl-cli] {message}");
+                EmitRunError("Provide a URL, --title/--artist/--isrc, --input <file>, or pipe a JSON batch on stdin. Run 'fluentdl-cli --help' for examples.");
                 return 2;
             }
 
@@ -296,24 +360,22 @@ internal static class Program
             }
             catch (Exception ex)
             {
-                protocol.RunError($"Invalid stdin JSON: {ex.Message}");
-                stderr.WriteLine($"[fluentdl-cli] Invalid stdin JSON: {ex.Message}");
+                EmitRunError($"Invalid stdin JSON: {ex.Message}");
                 return 2;
             }
         }
 
         if (payload is not null && payload.ProtocolVersion != 1)
-            stderr.WriteLine($"[fluentdl-cli] Warning: unexpected protocolVersion {payload.ProtocolVersion}; proceeding with v1 parser.");
+            diag.WriteLine($"[fluentdl-cli] Warning: unexpected protocolVersion {payload.ProtocolVersion}; proceeding with v1 parser.");
 
         CliSettingsService settings;
         try
         {
-            settings = CliSettingsService.Load(options.SettingsPath, diagnostics: stderr);
+            settings = CliSettingsService.Load(options.SettingsPath, diagnostics: diag);
         }
         catch (Exception ex)
         {
-            protocol.RunError(ex.Message);
-            stderr.WriteLine($"[fluentdl-cli] {ex.Message}");
+            EmitRunError(ex.Message);
             return 1;
         }
 
@@ -331,23 +393,24 @@ internal static class Program
         if (parsedUrls is not null)
         {
             var linkBackends = FluentDLPlaylistBackendFactory.CreateBackends(serviceProvider);
-            var playlistPipeline = new PlaylistPipeline(linkBackends, stderr);
+            var playlistPipeline = new PlaylistPipeline(linkBackends, diag);
             var (expanded, expandError) = await DownloadInputResolver.ExpandUrlsAsync(
                 parsedUrls,
                 linkBackends,
                 playlistPipeline,
                 protocol,
-                stderr,
+                diag,
                 ct);
             if (expanded is null || !string.IsNullOrWhiteSpace(expandError))
             {
-                var message = expandError ?? "Could not resolve download URLs.";
-                protocol.RunError(message);
-                stderr.WriteLine($"[fluentdl-cli] {message}");
+                EmitRunError(expandError ?? "Could not resolve download URLs.");
                 return 1;
             }
             payload = expanded;
         }
+
+        if (payload?.Items is { Count: > 0 })
+            protocol.SetBatchItems(payload.Items);
 
         var outputDirectory = await TrackPathBuilder.ResolveOutputDirectoryAsync(
             effectiveOptions.OutputDirectory,
@@ -355,10 +418,13 @@ internal static class Program
             settings);
 
         var backends = FluentDLBackendFactory.CreateBackends(serviceProvider, effectiveOptions.Sources);
-        var metadataTagger = new FallbackMetadataTagger(serviceProvider, stderr);
-        var pipeline = new DownloadPipeline(backends, settings, protocol, stderr, metadataTagger: metadataTagger);
+        var metadataTagger = new FallbackMetadataTagger(serviceProvider, diag);
+        var pipeline = new DownloadPipeline(backends, settings, protocol, diag, metadataTagger: metadataTagger);
 
-        return await pipeline.ExecuteAsync(payload, effectiveOptions, outputDirectory, settings.WarningHint, ct);
+        var exitCode = await pipeline.ExecuteAsync(payload, effectiveOptions, outputDirectory, settings.WarningHint, ct);
+        if (exitCode == 0)
+            protocol.WriteSummary(effectiveOptions.DryRun);
+        return exitCode;
     }
 
     private static async Task<int> RunStreamAsync(
@@ -435,7 +501,9 @@ internal static class Program
 
     private static async Task<int> RunUpdateYtdlpAsync(
         CliOptions options,
+        CliOutputContext output,
         Action<string> writeSingleJson,
+        TextWriter stdout,
         TextWriter stderr,
         CancellationToken ct)
     {
@@ -451,22 +519,26 @@ internal static class Program
                 var reason = !string.IsNullOrWhiteSpace(options.YtdlpPath)
                     ? $"{exe} not found at explicit --ytdlp path '{options.YtdlpPath}'."
                     : $"{exe} not found. Pass --ytdlp <path>, run 'fluentdl-cli config set ytdlp-path <path>', set FLUENTDL_YTDLP_PATH, or add {exe} to PATH.";
-                stderr.WriteLine($"[fluentdl-cli] {reason}");
-                var missingReport = new UpdateYtdlpReport(
-                    Updated: false,
-                    AlreadyLatest: false,
-                    Path: null,
-                    Version: null,
-                    Output: reason,
-                    Error: reason);
-                writeSingleJson(missingReport.ToJson());
+                if (output.UsePretty)
+                {
+                    PrettyFormatter.WriteError(stderr, reason, output);
+                }
+                else
+                {
+                    stderr.WriteLine($"[fluentdl-cli] {reason}");
+                    var missingReport = new UpdateYtdlpReport(
+                        Updated: false,
+                        AlreadyLatest: false,
+                        Path: null,
+                        Version: null,
+                        Output: reason,
+                        Error: reason);
+                    writeSingleJson(missingReport.ToJson());
+                }
                 return 1;
             }
 
             var result = await YtDlpStreamHelper.UpdateYtDlpAsync(resolvedYtdlp, ct);
-            if (!result.Succeeded)
-                stderr.WriteLine($"[fluentdl-cli] {result.Error ?? result.Output}");
-
             var report = new UpdateYtdlpReport(
                 Updated: result.Updated,
                 AlreadyLatest: result.AlreadyLatest,
@@ -474,7 +546,20 @@ internal static class Program
                 Version: result.Version,
                 Output: result.Output,
                 Error: result.Error);
-            writeSingleJson(report.ToJson());
+
+            if (output.UsePretty)
+            {
+                if (!result.Succeeded)
+                    PrettyFormatter.WriteError(stderr, result.Error ?? result.Output, output);
+                else
+                    PrettyFormatter.WriteUpdateYtdlp(stdout, report, output);
+            }
+            else
+            {
+                if (!result.Succeeded)
+                    stderr.WriteLine($"[fluentdl-cli] {result.Error ?? result.Output}");
+                writeSingleJson(report.ToJson());
+            }
             return result.Succeeded ? 0 : 1;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -483,22 +568,31 @@ internal static class Program
         }
         catch (Exception ex)
         {
-            stderr.WriteLine($"[fluentdl-cli] {ex.Message}");
-            var errorReport = new UpdateYtdlpReport(
-                Updated: false,
-                AlreadyLatest: false,
-                Path: resolvedYtdlp,
-                Version: null,
-                Output: ex.Message,
-                Error: ex.Message);
-            writeSingleJson(errorReport.ToJson());
+            if (output.UsePretty)
+            {
+                PrettyFormatter.WriteError(stderr, ex.Message, output);
+            }
+            else
+            {
+                stderr.WriteLine($"[fluentdl-cli] {ex.Message}");
+                var errorReport = new UpdateYtdlpReport(
+                    Updated: false,
+                    AlreadyLatest: false,
+                    Path: resolvedYtdlp,
+                    Version: null,
+                    Output: ex.Message,
+                    Error: ex.Message);
+                writeSingleJson(errorReport.ToJson());
+            }
             return 1;
         }
     }
 
     private static async Task<int> RunPlaylistsListAsync(
         CliOptions options,
+        CliOutputContext output,
         Action<string> writeSingleJson,
+        TextWriter stdout,
         TextWriter stderr,
         CancellationToken ct)
     {
@@ -509,8 +603,15 @@ internal static class Program
         }
         catch (Exception ex)
         {
-            stderr.WriteLine($"[fluentdl-cli] {ex.Message}");
-            writeSingleJson(new PlaylistListResponse { Ok = false, Error = ex.Message }.ToJson());
+            if (output.UsePretty)
+            {
+                PrettyFormatter.WriteError(stderr, ex.Message, output);
+            }
+            else
+            {
+                stderr.WriteLine($"[fluentdl-cli] {ex.Message}");
+                writeSingleJson(new PlaylistListResponse { Ok = false, Error = ex.Message }.ToJson());
+            }
             return 1;
         }
 
@@ -525,14 +626,19 @@ internal static class Program
             response = await pipeline.ListOwnedAsync(options.Sources, settings.WarningHint, ct);
         }
 
-        writeSingleJson(response.ToJson());
+        if (output.UsePretty)
+            PrettyFormatter.WritePlaylistsList(stdout, response, output);
+        else
+            writeSingleJson(response.ToJson());
         return response.Ok ? 0 : 1;
     }
 
     private static async Task<int> RunPlaylistsTracksAsync(
         CliOptions options,
+        CliOutputContext output,
         PlaylistProtocolWriter? jsonlWriter,
         Action<string> writeSingleJson,
+        TextWriter stdout,
         TextWriter stderr,
         CancellationToken ct)
     {
@@ -546,7 +652,10 @@ internal static class Program
             if (!Console.IsInputRedirected)
             {
                 const string msg = "Provide --url <url>, --source <source> --id <id>, or pipe a JSON request on stdin.";
-                stderr.WriteLine($"[fluentdl-cli] {msg}");
+                if (output.UsePretty)
+                    PrettyFormatter.WriteError(stderr, msg, output);
+                else
+                    stderr.WriteLine($"[fluentdl-cli] {msg}");
                 return 2;
             }
 
@@ -563,11 +672,18 @@ internal static class Program
             }
             catch (Exception ex)
             {
-                stderr.WriteLine($"[fluentdl-cli] Invalid stdin JSON: {ex.Message}");
-                if (jsonlWriter is not null)
-                    jsonlWriter.Error($"Invalid stdin JSON: {ex.Message}");
+                if (output.UsePretty)
+                {
+                    PrettyFormatter.WriteError(stderr, $"Invalid stdin JSON: {ex.Message}", output);
+                }
                 else
-                    writeSingleJson(PlaylistTracksResponse.Failure($"Invalid stdin JSON: {ex.Message}").ToJson());
+                {
+                    stderr.WriteLine($"[fluentdl-cli] Invalid stdin JSON: {ex.Message}");
+                    if (jsonlWriter is not null)
+                        jsonlWriter.Error($"Invalid stdin JSON: {ex.Message}");
+                    else
+                        writeSingleJson(PlaylistTracksResponse.Failure($"Invalid stdin JSON: {ex.Message}").ToJson());
+                }
                 return 2;
             }
 
@@ -583,11 +699,18 @@ internal static class Program
         var resolution = PlaylistTargetResolver.Resolve(url, source, id, nameHint);
         if (!resolution.IsSuccess)
         {
-            stderr.WriteLine($"[fluentdl-cli] {resolution.Error}");
-            if (jsonlWriter is not null)
-                jsonlWriter.Error(resolution.Error!);
+            if (output.UsePretty)
+            {
+                PrettyFormatter.WriteError(stderr, resolution.Error!, output);
+            }
             else
-                writeSingleJson(PlaylistTracksResponse.Failure(resolution.Error!).ToJson());
+            {
+                stderr.WriteLine($"[fluentdl-cli] {resolution.Error}");
+                if (jsonlWriter is not null)
+                    jsonlWriter.Error(resolution.Error!);
+                else
+                    writeSingleJson(PlaylistTracksResponse.Failure(resolution.Error!).ToJson());
+            }
             return 2;
         }
 
@@ -598,11 +721,18 @@ internal static class Program
         }
         catch (Exception ex)
         {
-            stderr.WriteLine($"[fluentdl-cli] {ex.Message}");
-            if (jsonlWriter is not null)
-                jsonlWriter.Error(ex.Message);
+            if (output.UsePretty)
+            {
+                PrettyFormatter.WriteError(stderr, ex.Message, output);
+            }
             else
-                writeSingleJson(PlaylistTracksResponse.Failure(ex.Message).ToJson());
+            {
+                stderr.WriteLine($"[fluentdl-cli] {ex.Message}");
+                if (jsonlWriter is not null)
+                    jsonlWriter.Error(ex.Message);
+                else
+                    writeSingleJson(PlaylistTracksResponse.Failure(ex.Message).ToJson());
+            }
             return 1;
         }
 
@@ -620,14 +750,21 @@ internal static class Program
         }
 
         if (jsonlWriter is null)
-            writeSingleJson(execution.Response.ToJson());
+        {
+            if (output.UsePretty)
+                PrettyFormatter.WritePlaylistsTracks(stdout, execution.Response, output);
+            else
+                writeSingleJson(execution.Response.ToJson());
+        }
 
         return execution.ExitCode;
     }
 
     private static async Task<int> RunSearchAsync(
         CliOptions options,
+        CliOutputContext output,
         Action<string> writeSingleJson,
+        TextWriter stdout,
         TextWriter stderr,
         CancellationToken ct)
     {
@@ -638,8 +775,15 @@ internal static class Program
         }
         catch (Exception ex)
         {
-            stderr.WriteLine($"[fluentdl-cli] {ex.Message}");
-            writeSingleJson(SearchResponse.Failure(ex.Message).ToJson());
+            if (output.UsePretty)
+            {
+                PrettyFormatter.WriteError(stderr, ex.Message, output);
+            }
+            else
+            {
+                stderr.WriteLine($"[fluentdl-cli] {ex.Message}");
+                writeSingleJson(SearchResponse.Failure(ex.Message).ToJson());
+            }
             return 1;
         }
 
@@ -661,13 +805,18 @@ internal static class Program
                 ct);
         }
 
-        writeSingleJson(response.ToJson());
+        if (output.UsePretty)
+            PrettyFormatter.WriteSearch(stdout, response, output);
+        else
+            writeSingleJson(response.ToJson());
         return response.Ok ? 0 : 1;
     }
 
     private static async Task<int> RunMatchAsync(
         CliOptions options,
+        CliOutputContext output,
         Action<string> writeSingleJson,
+        TextWriter stdout,
         TextWriter stderr,
         CancellationToken ct)
     {
@@ -683,8 +832,15 @@ internal static class Program
             if (string.IsNullOrWhiteSpace(options.Title) && string.IsNullOrWhiteSpace(options.Isrc))
             {
                 const string msg = "Provide --title or --isrc when matching via command-line flags.";
-                stderr.WriteLine($"[fluentdl-cli] {msg}");
-                writeSingleJson(MatchResponse.Failure(msg).ToJson());
+                if (output.UsePretty)
+                {
+                    PrettyFormatter.WriteError(stderr, msg, output);
+                }
+                else
+                {
+                    stderr.WriteLine($"[fluentdl-cli] {msg}");
+                    writeSingleJson(MatchResponse.Failure(msg).ToJson());
+                }
                 return 2;
             }
 
@@ -708,8 +864,15 @@ internal static class Program
             if (!Console.IsInputRedirected)
             {
                 const string msg = "Provide track flags (--title/--artist/--isrc) or pipe a JSON track/batch payload on stdin.";
-                stderr.WriteLine($"[fluentdl-cli] {msg}");
-                writeSingleJson(MatchResponse.Failure(msg).ToJson());
+                if (output.UsePretty)
+                {
+                    PrettyFormatter.WriteError(stderr, msg, output);
+                }
+                else
+                {
+                    stderr.WriteLine($"[fluentdl-cli] {msg}");
+                    writeSingleJson(MatchResponse.Failure(msg).ToJson());
+                }
                 return 2;
             }
 
@@ -725,8 +888,15 @@ internal static class Program
             }
             catch (Exception ex)
             {
-                stderr.WriteLine($"[fluentdl-cli] Invalid stdin JSON: {ex.Message}");
-                writeSingleJson(MatchResponse.Failure($"Invalid stdin JSON: {ex.Message}").ToJson());
+                if (output.UsePretty)
+                {
+                    PrettyFormatter.WriteError(stderr, $"Invalid stdin JSON: {ex.Message}", output);
+                }
+                else
+                {
+                    stderr.WriteLine($"[fluentdl-cli] Invalid stdin JSON: {ex.Message}");
+                    writeSingleJson(MatchResponse.Failure($"Invalid stdin JSON: {ex.Message}").ToJson());
+                }
                 return 2;
             }
         }
@@ -738,8 +908,15 @@ internal static class Program
         }
         catch (Exception ex)
         {
-            stderr.WriteLine($"[fluentdl-cli] {ex.Message}");
-            writeSingleJson(MatchResponse.Failure(ex.Message).ToJson());
+            if (output.UsePretty)
+            {
+                PrettyFormatter.WriteError(stderr, ex.Message, output);
+            }
+            else
+            {
+                stderr.WriteLine($"[fluentdl-cli] {ex.Message}");
+                writeSingleJson(MatchResponse.Failure(ex.Message).ToJson());
+            }
             return 1;
         }
 
@@ -754,7 +931,10 @@ internal static class Program
             response = await pipeline.MatchAsync(request, options.StrictIsrc, settings.WarningHint, ct);
         }
 
-        writeSingleJson(response.ToJson());
+        if (output.UsePretty)
+            PrettyFormatter.WriteMatch(stdout, response, output);
+        else
+            writeSingleJson(response.ToJson());
         return response.Ok ? 0 : 1;
     }
 }

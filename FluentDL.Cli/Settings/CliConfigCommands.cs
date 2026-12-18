@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using FluentDL.Cli.Output;
 using FluentDL.Core.Sources;
 using FluentDL.Services.Matching;
 
@@ -23,8 +24,10 @@ internal static class CliConfigCommands
         TextWriter stderr,
         Func<TextReader>? openStdin = null,
         Func<string, string?>? getEnvironmentVariable = null,
+        CliOutputContext? output = null,
         CancellationToken ct = default)
     {
+        var outputContext = output ?? CliOutputContext.Json;
         var getEnv = getEnvironmentVariable ?? Environment.GetEnvironmentVariable;
         string path;
         try
@@ -33,23 +36,35 @@ internal static class CliConfigCommands
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
         {
-            return Fail(stdout, stderr, 2, $"Invalid settings path: {ex.Message}");
+            return Fail(stdout, stderr, outputContext, 2, $"Invalid settings path: {ex.Message}");
         }
 
         return options.Command switch
         {
-            CliCommandKind.ConfigPath => Write(stdout, 0, new JsonObject
-            {
-                ["ok"] = true,
-                ["path"] = path,
-                ["exists"] = File.Exists(path),
-            }),
-            CliCommandKind.ConfigSet => await SetAsync(options, path, stdout, stderr, openStdin, ct),
-            CliCommandKind.ConfigUnset => Unset(options, path, stdout, stderr),
-            CliCommandKind.ConfigShow => Show(path, !string.IsNullOrWhiteSpace(options.SettingsPath), stdout, stderr, getEnv),
-            CliCommandKind.ConfigModels => await ListModelsAsync(options, stdout, stderr, getEnv, ct),
-            _ => Fail(stdout, stderr, 2, "Unknown config subcommand."),
+            CliCommandKind.ConfigPath => WritePath(stdout, path, outputContext),
+            CliCommandKind.ConfigSet => await SetAsync(options, path, stdout, stderr, openStdin, outputContext, ct),
+            CliCommandKind.ConfigUnset => Unset(options, path, stdout, stderr, outputContext),
+            CliCommandKind.ConfigShow => Show(path, !string.IsNullOrWhiteSpace(options.SettingsPath), stdout, stderr, getEnv, outputContext),
+            CliCommandKind.ConfigModels => await ListModelsAsync(options, stdout, stderr, getEnv, outputContext, ct),
+            _ => Fail(stdout, stderr, outputContext, 2, "Unknown config subcommand."),
         };
+    }
+
+    private static int WritePath(TextWriter stdout, string path, CliOutputContext output)
+    {
+        var exists = File.Exists(path);
+        if (output.UsePretty)
+        {
+            PrettyFormatter.WriteConfigPath(stdout, path, exists, output);
+            return 0;
+        }
+
+        return Write(stdout, 0, new JsonObject
+        {
+            ["ok"] = true,
+            ["path"] = path,
+            ["exists"] = exists,
+        });
     }
 
     private static async Task<int> SetAsync(
@@ -58,10 +73,11 @@ internal static class CliConfigCommands
         TextWriter stdout,
         TextWriter stderr,
         Func<TextReader>? openStdin,
+        CliOutputContext output,
         CancellationToken ct)
     {
         if (!CliConfigStore.TryGetKey(options.ConfigKey, out var key))
-            return Fail(stdout, stderr, 2, $"Unknown config key '{options.ConfigKey}'. Supported keys: {CliConfigStore.KeyNames}.");
+            return Fail(stdout, stderr, output, 2, $"Unknown config key '{options.ConfigKey}'. Supported keys: {CliConfigStore.KeyNames}.");
 
         string? raw;
         if (options.ConfigFromStdin)
@@ -84,7 +100,7 @@ internal static class CliConfigCommands
         }
 
         if (!CliConfigStore.TryEncodeValue(key.Kind, raw, out var encoded, out var error))
-            return Fail(stdout, stderr, 2, $"Invalid value for '{key.Name}': {error}", key.Name);
+            return Fail(stdout, stderr, output, 2, $"Invalid value for '{key.Name}': {error}", key.Name);
 
         try
         {
@@ -92,7 +108,13 @@ internal static class CliConfigCommands
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException or JsonException)
         {
-            return Fail(stdout, stderr, 1, ex.Message, key.Name, path);
+            return Fail(stdout, stderr, output, 1, ex.Message, key.Name, path);
+        }
+
+        if (output.UsePretty)
+        {
+            PrettyFormatter.WriteConfigSet(stdout, key.Name, path, output);
+            return 0;
         }
 
         return Write(stdout, 0, new JsonObject
@@ -103,10 +125,10 @@ internal static class CliConfigCommands
         });
     }
 
-    private static int Unset(CliOptions options, string path, TextWriter stdout, TextWriter stderr)
+    private static int Unset(CliOptions options, string path, TextWriter stdout, TextWriter stderr, CliOutputContext output)
     {
         if (!CliConfigStore.TryGetKey(options.ConfigKey, out var key))
-            return Fail(stdout, stderr, 2, $"Unknown config key '{options.ConfigKey}'. Supported keys: {CliConfigStore.KeyNames}.");
+            return Fail(stdout, stderr, output, 2, $"Unknown config key '{options.ConfigKey}'. Supported keys: {CliConfigStore.KeyNames}.");
 
         bool removed;
         try
@@ -115,7 +137,13 @@ internal static class CliConfigCommands
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException or JsonException)
         {
-            return Fail(stdout, stderr, 1, ex.Message, key.Name, path);
+            return Fail(stdout, stderr, output, 1, ex.Message, key.Name, path);
+        }
+
+        if (output.UsePretty)
+        {
+            PrettyFormatter.WriteConfigUnset(stdout, key.Name, path, removed, output);
+            return 0;
         }
 
         return Write(stdout, 0, new JsonObject
@@ -127,7 +155,13 @@ internal static class CliConfigCommands
         });
     }
 
-    private static int Show(string path, bool usedExplicitSettingsPath, TextWriter stdout, TextWriter stderr, Func<string, string?> getEnv)
+    private static int Show(
+        string path,
+        bool usedExplicitSettingsPath,
+        TextWriter stdout,
+        TextWriter stderr,
+        Func<string, string?> getEnv,
+        CliOutputContext output)
     {
         Dictionary<string, string> values;
         try
@@ -136,41 +170,71 @@ internal static class CliConfigCommands
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException)
         {
-            return Fail(stdout, stderr, 1, $"Could not read '{path}': {ex.Message}", path: path);
+            return Fail(stdout, stderr, output, 1, $"Could not read '{path}': {ex.Message}", path: path);
         }
 
         var settings = new JsonObject();
         var secrets = new JsonObject();
+        var prettySettings = new List<(string Name, string? DisplayValue)>();
+        var prettySecrets = new List<(string Name, bool IsSet)>();
         foreach (var key in CliConfigStore.Keys)
         {
             values.TryGetValue(key.SettingKey, out var raw);
             if (key.IsSecret)
             {
-                secrets[key.Name] = raw is not null && !string.IsNullOrWhiteSpace(CliSettingsService.DecodeSetting<string>(raw));
+                var isSet = raw is not null && !string.IsNullOrWhiteSpace(CliSettingsService.DecodeSetting<string>(raw));
+                secrets[key.Name] = isSet;
+                prettySecrets.Add((key.Name, isSet));
                 continue;
             }
 
-            settings[key.Name] = raw is null
-                ? null
-                : key.Kind == CliConfigValueKind.Boolean
-                    ? JsonValue.Create(CliSettingsService.DecodeSetting<bool?>(raw))
-                    : JsonValue.Create(CliSettingsService.DecodeSetting<string>(raw));
+            if (raw is null)
+            {
+                settings[key.Name] = null;
+                prettySettings.Add((key.Name, null));
+            }
+            else if (key.Kind == CliConfigValueKind.Boolean)
+            {
+                var decoded = CliSettingsService.DecodeSetting<bool?>(raw);
+                settings[key.Name] = JsonValue.Create(decoded);
+                prettySettings.Add((key.Name, decoded?.ToString().ToLowerInvariant()));
+            }
+            else
+            {
+                var decoded = CliSettingsService.DecodeSetting<string>(raw);
+                settings[key.Name] = JsonValue.Create(decoded);
+                prettySettings.Add((key.Name, decoded));
+            }
         }
 
         var environment = new JsonArray();
+        var prettyEnv = new List<string>();
         if (!usedExplicitSettingsPath && !string.IsNullOrWhiteSpace(getEnv(CliConfigStore.SettingsPathEnvironmentVariable)))
+        {
             environment.Add(CliConfigStore.SettingsPathEnvironmentVariable);
+            prettyEnv.Add(CliConfigStore.SettingsPathEnvironmentVariable);
+        }
         foreach (var entry in CliConfigStore.EnvironmentOverrides)
         {
             if (!string.IsNullOrWhiteSpace(getEnv(entry.Variable)))
+            {
                 environment.Add(entry.Variable);
+                prettyEnv.Add(entry.Variable);
+            }
+        }
+
+        var exists = File.Exists(path);
+        if (output.UsePretty)
+        {
+            PrettyFormatter.WriteConfigShow(stdout, path, exists, prettySettings, prettySecrets, prettyEnv, output);
+            return 0;
         }
 
         return Write(stdout, 0, new JsonObject
         {
             ["ok"] = true,
             ["path"] = path,
-            ["exists"] = File.Exists(path),
+            ["exists"] = exists,
             ["settings"] = settings,
             ["secrets"] = secrets,
             ["environmentOverrides"] = environment,
@@ -182,6 +246,7 @@ internal static class CliConfigCommands
         TextWriter stdout,
         TextWriter stderr,
         Func<string, string?> getEnv,
+        CliOutputContext output,
         CancellationToken ct)
     {
         var loaded = CliSettingsService.Load(
@@ -203,7 +268,7 @@ internal static class CliConfigCommands
 
         var result = await matcher.ListModelsAsync(new LlmProviderConfig(endpoint, apiKey, model), ct);
         if (!result.Succeeded)
-            return Fail(stdout, stderr, 1, result.Message);
+            return Fail(stdout, stderr, output, 1, result.Message);
 
         var modelsArray = new JsonArray();
         foreach (var item in result.Models)
@@ -219,8 +284,21 @@ internal static class CliConfigCommands
         });
     }
 
-    private static int Fail(TextWriter stdout, TextWriter stderr, int exitCode, string message, string? key = null, string? path = null)
+    private static int Fail(
+        TextWriter stdout,
+        TextWriter stderr,
+        CliOutputContext output,
+        int exitCode,
+        string message,
+        string? key = null,
+        string? path = null)
     {
+        if (output.UsePretty)
+        {
+            PrettyFormatter.WriteError(stderr, message, output);
+            return exitCode;
+        }
+
         stderr.WriteLine($"[fluentdl-cli] {message}");
         var json = new JsonObject { ["ok"] = false };
         if (key is not null)
