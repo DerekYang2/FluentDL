@@ -29,4 +29,12 @@ public static class SettingKeys
     public const string YoutubeQuality = "youtube_quality";
     public const string UseYtdlp = "use_ytdlp";
     public const string YtdlpPath = "ytdlp_path";
+
+    public const string LlmMatchEnabled = "llm_match_enabled";
+    public const string LlmMatchEndpoint = "llm_match_endpoint";
+    public const string LlmMatchApiKey = "llm_match_api_key";
+    public const string LlmMatchModel = "llm_match_model";
+    public const string LlmMatchFallbackEndpoint = "llm_match_fallback_endpoint";
+    public const string LlmMatchFallbackApiKey = "llm_match_fallback_api_key";
+    public const string LlmMatchFallbackModel = "llm_match_fallback_model";
 }

@@ -3,6 +3,7 @@ using FluentDL.Core.Contracts.Services;
 using FluentDL.Core.Helpers;
 using FluentDL.Core.Sources;
 using FluentDL.Models;
+using FluentDL.Services.Matching;
 using System.Text.RegularExpressions;
 using YoutubeExplode;
 using YouTubeMusicAPI.Client;
@@ -16,17 +17,19 @@ internal sealed partial class YoutubeSource : ISearchSource, ILinkSource, IConve
 
     private readonly ILocalSettingsService settings;
     private readonly IAudioConverter audioConverter;
+    private readonly ILlmTrackMatcher? llmMatcher;
 
-    public YoutubeSource(ILocalSettingsService settings, IAudioConverter audioConverter)
-        : this(settings, audioConverter, new YouTubeMusicClient(), new YoutubeClient())
+    public YoutubeSource(ILocalSettingsService settings, IAudioConverter audioConverter, ILlmTrackMatcher? llmMatcher = null)
+        : this(settings, audioConverter, new YouTubeMusicClient(), new YoutubeClient(), llmMatcher)
     {
     }
 
     internal YoutubeSource(ILocalSettingsService settings, IAudioConverter audioConverter,
-        YouTubeMusicClient music, YoutubeClient videos)
+        YouTubeMusicClient music, YoutubeClient videos, ILlmTrackMatcher? llmMatcher = null)
     {
         this.settings = settings;
         this.audioConverter = audioConverter;
+        this.llmMatcher = llmMatcher;
         ytm = music;
         youtube = videos;
     }
@@ -44,8 +47,41 @@ internal sealed partial class YoutubeSource : ISearchSource, ILinkSource, IConve
         request.IsFirstPage ? AddTracksFromLink(results, url, token, status, request.AlbumMode) : Task.CompletedTask;
 
     // YouTube matches by title and artist only, so the ISRC is not used.
-    public Task<MatchResult> FindEquivalentAsync(SongSearchObject song, string? isrc, CancellationToken token, bool isrcOnly = false) =>
-        CallbackResults.Match(callback => GetYoutubeTrack(song, token, callback));
+    public async Task<MatchResult> FindEquivalentAsync(SongSearchObject song, string? isrc, CancellationToken token, bool isrcOnly = false)
+    {
+        var result = await CallbackResults.Match(callback => GetYoutubeTrack(song, token, callback));
+        if (isrcOnly || result.Kind != MatchKind.NotFound || llmMatcher == null)
+            return result;
+
+        try
+        {
+            var matched = await llmMatcher.MatchAsync(
+                song,
+                Descriptor.Id,
+                Descriptor.DisplayName,
+                SearchPlayableCandidatesForLlmAsync,
+                HydrateTrackForLlmAsync,
+                token);
+            return matched != null ? new MatchResult(matched, MatchKind.Close) : result;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return new MatchResult(null, MatchKind.NotReported);
+        }
+    }
+
+    private async Task<IReadOnlyList<SongSearchObject>> SearchPlayableCandidatesForLlmAsync(string query, int limit, CancellationToken token)
+    {
+        var results = new List<SongSearchObject>(limit);
+        await GeneralSearch(results, query, token, offset: 0, limit: limit, albumMode: false);
+        return results;
+    }
+
+    private async Task<SongSearchObject?> HydrateTrackForLlmAsync(string trackId, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        return await GetTrackAsync(trackId);
+    }
 
     // AsServed uses the built-in downloader. Otherwise youtube_quality picks Opus, FLAC or M4A.
     public async Task<string> DownloadAsync(SongSearchObject track, string pathWithoutExtension, DownloadRequest request, IProgress<ProgressData>? progress)

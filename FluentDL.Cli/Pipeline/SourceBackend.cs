@@ -3,6 +3,7 @@ using FluentDL.Core.Contracts.Services;
 using FluentDL.Core.Sources;
 using FluentDL.Models;
 using FluentDL.Services.CustomSpotify;
+using FluentDL.Services.Matching;
 using FluentDL.Services.Sources;
 using FluentDL.Services.Tidal;
 using Microsoft.Extensions.DependencyInjection;
@@ -50,6 +51,12 @@ public static class FluentDLBackendFactory
         services.AddSingleton<IClientTokenService, ClientTokenService>();
         services.AddHttpClient<ISpotifyISRCService, SpotifyISRCService>();
         services.AddSingleton<ISpotifyWebService, SpotifyWebService>();
+        services.AddHttpClient(OpenAiCompatibleLlmTrackMatcher.HttpClientName)
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+        services.AddSingleton<ILlmTrackMatcher>(sp => new OpenAiCompatibleLlmTrackMatcher(
+            sp.GetRequiredService<ILocalSettingsService>(),
+            sp.GetRequiredService<IHttpClientFactory>(),
+            diagnosticWarning: msg => Console.Error.WriteLine($"[fluentdl-cli] Warning: {msg}")));
         services.AddSource<SpotifySource>();
         services.AddSource<QobuzSource>();
         services.AddSource<DeezerSource>();

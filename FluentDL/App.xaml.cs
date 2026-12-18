@@ -9,6 +9,7 @@ using FluentDL.Notifications;
 using FluentDL.Services;
 using FluentDL.Services.CustomSpotify;
 using FluentDL.Core.Sources;
+using FluentDL.Services.Matching;
 using FluentDL.Services.Sources;
 using FluentDL.ViewModels;
 using FluentDL.Views;
@@ -138,6 +139,9 @@ public partial class App : Application
                     services.AddSingleton<IAudioConverter, FFmpegRunner>();
 
                     // Music sources
+                    services.AddHttpClient(OpenAiCompatibleLlmTrackMatcher.HttpClientName)
+                        .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+                    services.AddSingleton<ILlmTrackMatcher, OpenAiCompatibleLlmTrackMatcher>();
                     services.AddSource<DeezerSource>();
                     services.AddSource<QobuzSource>();
                     services.AddSource<SpotifySource>();

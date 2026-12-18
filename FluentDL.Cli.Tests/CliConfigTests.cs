@@ -322,6 +322,8 @@ public sealed class CliConfigTests : IDisposable
                 "deezer-arl", "qobuz-user-id", "qobuz-auth-token", "qobuz-app-id", "qobuz-app-secret",
                 "spotify-client-id", "spotify-client-secret", "tidal-client-id", "tidal-client-secret",
                 "download-dir", "ffmpeg-path", "ytdlp-path", "file-wildcard", "subfolders", "replaygain",
+                "llm-match-enabled", "llm-match-endpoint", "llm-match-model", "llm-match-api-key",
+                "llm-match-fallback-endpoint", "llm-match-fallback-model", "llm-match-fallback-api-key",
             ],
             CliConfigStore.Keys.Select(k => k.Name));
 
@@ -329,10 +331,16 @@ public sealed class CliConfigTests : IDisposable
         Assert.Equal(SettingKeys.QobuzId, qobuzId.SettingKey);
         Assert.True(CliConfigStore.TryGetKey("replaygain", out var replayGain));
         Assert.Equal(CliSettingKeys.ReplayGainAutoApply, replayGain.SettingKey);
+        Assert.True(CliConfigStore.TryGetKey("llm-match-api-key", out var llmApiKey));
+        Assert.True(llmApiKey.IsSecret);
+        Assert.Equal(SettingKeys.LlmMatchApiKey, llmApiKey.SettingKey);
+        Assert.True(CliConfigStore.TryGetKey("llm-match-fallback-api-key", out var llmFallbackKey));
+        Assert.True(llmFallbackKey.IsSecret);
+        Assert.Equal(SettingKeys.LlmMatchFallbackApiKey, llmFallbackKey.SettingKey);
         Assert.False(CliConfigStore.TryGetKey("overwrite", out _));
         Assert.False(CliConfigStore.TryGetKey(null, out _));
 
-        Assert.Equal(12, CliConfigStore.EnvironmentOverrides.Count);
+        Assert.Equal(19, CliConfigStore.EnvironmentOverrides.Count);
         Assert.All(CliConfigStore.EnvironmentOverrides, o => Assert.StartsWith("FLUENTDL_", o.Variable));
     }
 
@@ -484,6 +492,17 @@ public sealed class CliConfigTests : IDisposable
         Assert.Equal(CliCommandKind.ConfigUnset, unset.Options!.Command);
         Assert.Equal("subfolders", unset.Options.ConfigKey);
 
+        var models = CliArguments.Parse(["config", "models", "--settings", "m.json"]);
+        Assert.True(models.IsSuccess, models.Error);
+        Assert.Equal(CliCommandKind.ConfigModels, models.Options!.Command);
+        Assert.Equal("m.json", models.Options.SettingsPath);
+        Assert.False(models.Options.ConfigFallback);
+
+        var fbModels = CliArguments.Parse(["config", "models", "--fallback", "--settings", "m.json"]);
+        Assert.True(fbModels.IsSuccess, fbModels.Error);
+        Assert.Equal(CliCommandKind.ConfigModels, fbModels.Options!.Command);
+        Assert.True(fbModels.Options.ConfigFallback);
+
         Assert.Equal(CliCommandKind.Help, CliArguments.Parse(["config", "--help"]).Options!.Command);
         Assert.Equal(CliCommandKind.Help, CliArguments.Parse(["config", "set", "--help"]).Options!.Command);
         Assert.Equal(CliCommandKind.Help, CliArguments.Parse(["config", "set", "deezer-arl", "--help"]).Options!.Command);
@@ -526,6 +545,7 @@ public sealed class CliConfigTests : IDisposable
         Assert.Contains("config set <key> [<value>] [--stdin]", help);
         Assert.Contains("config unset <key>", help);
         Assert.Contains("config show", help);
+        Assert.Contains("config models", help);
         Assert.Contains("FLUENTDL_SETTINGS_PATH", help);
         foreach (var entry in CliConfigStore.EnvironmentOverrides)
             Assert.Contains(entry.Variable, help);
@@ -598,8 +618,20 @@ public sealed class CliConfigTests : IDisposable
         var secrets = showJson.GetProperty("secrets");
         Assert.True(secrets.GetProperty("qobuz-auth-token").GetBoolean());
         Assert.False(secrets.GetProperty("deezer-arl").GetBoolean());
-        Assert.Equal(9, secrets.EnumerateObject().Count());
+        Assert.False(secrets.GetProperty("llm-match-api-key").GetBoolean());
+        Assert.False(secrets.GetProperty("llm-match-fallback-api-key").GetBoolean());
+        Assert.Equal(11, secrets.EnumerateObject().Count());
         Assert.Equal(["FLUENTDL_DEEZER_ARL"], showJson.GetProperty("environmentOverrides").EnumerateArray().Select(e => e.GetString()));
+
+        // Verify llm-match-api-key is treated as a secret and never echoed.
+        const string llmSecret = "sk-llm-unit-secret";
+        var (llmSetExit, _, llmSetText, llmSetErr) = await RunConfigAsync(["config", "set", "llm-match-api-key", "--stdin", "--settings", path], stdin: llmSecret + "\n");
+        Assert.Equal(0, llmSetExit);
+        Assert.DoesNotContain(llmSecret, llmSetText);
+        Assert.DoesNotContain(llmSecret, llmSetErr);
+        var (_, llmShowJson, llmShowText, _) = await RunConfigAsync(["config", "show", "--settings", path]);
+        Assert.DoesNotContain(llmSecret, llmShowText);
+        Assert.True(llmShowJson.GetProperty("secrets").GetProperty("llm-match-api-key").GetBoolean());
 
         var (unsetExit, unsetJson, _, _) = await RunConfigAsync(["config", "unset", "qobuz-auth-token", "--settings", path]);
         Assert.Equal(0, unsetExit);
@@ -623,6 +655,33 @@ public sealed class CliConfigTests : IDisposable
         var (emptyExit, _, _, _) = await RunConfigAsync(["config", "set", "deezer-arl", "--stdin", "--settings", path], stdin: "\n");
         Assert.Equal(2, emptyExit);
         Assert.False(File.Exists(path));
+
+        var (httpRemoteExit, httpRemoteJson, _, _) = await RunConfigAsync(["config", "set", "llm-match-endpoint", "http://api.groq.com/openai/v1", "--settings", path]);
+        Assert.Equal(2, httpRemoteExit);
+        Assert.False(httpRemoteJson.GetProperty("ok").GetBoolean());
+        Assert.Contains("HTTPS", httpRemoteJson.GetProperty("error").GetString(), StringComparison.OrdinalIgnoreCase);
+        Assert.False(File.Exists(path));
+
+        var (credsExit, credsJson, _, _) = await RunConfigAsync(["config", "set", "llm-match-endpoint", "https://user:pass@api.groq.com/openai/v1", "--settings", path]);
+        Assert.Equal(2, credsExit);
+        Assert.False(credsJson.GetProperty("ok").GetBoolean());
+        Assert.False(File.Exists(path));
+
+        var (loopbackExit, _, _, _) = await RunConfigAsync(["config", "set", "llm-match-endpoint", "http://localhost:11434/v1", "--settings", path]);
+        Assert.Equal(0, loopbackExit);
+
+        // Endpoint preset shorthand expands to canonical HTTPS URL on config set.
+        var (presetExit, _, _, _) = await RunConfigAsync(["config", "set", "llm-match-fallback-endpoint", "gemini", "--settings", path]);
+        Assert.Equal(0, presetExit);
+        Assert.Equal("\"https://generativelanguage.googleapis.com/v1beta/openai\"", CliSettingsService.ReadJsonFile(path)[SettingKeys.LlmMatchFallbackEndpoint]);
+
+        // config models fails gracefully with exit 1 when no endpoint is configured in an empty file.
+        var emptyModelsPath = Path.Combine(_tempDir, "empty-models.json");
+        await File.WriteAllTextAsync(emptyModelsPath, "{}");
+        var (missingEndpointExit, missingEndpointJson, _, _) = await RunConfigAsync(["config", "models", "--settings", emptyModelsPath]);
+        Assert.Equal(1, missingEndpointExit);
+        Assert.False(missingEndpointJson.GetProperty("ok").GetBoolean());
+        Assert.Contains("Endpoint URL", missingEndpointJson.GetProperty("error").GetString(), StringComparison.OrdinalIgnoreCase);
 
         await File.WriteAllTextAsync(path, "[not an object]");
         var (showExit, showJson, _, _) = await RunConfigAsync(["config", "show", "--settings", path]);

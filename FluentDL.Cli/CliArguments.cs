@@ -17,6 +17,7 @@ public enum CliCommandKind
     ConfigSet,
     ConfigUnset,
     ConfigShow,
+    ConfigModels,
     AuthLogin,
     AuthLogout,
     AuthStatus,
@@ -61,7 +62,8 @@ public sealed record CliOptions(
     string? InputFile = null,
     bool ExplicitSources = false,
     string? AuthProvider = null,
-    bool NoBrowser = false);
+    bool NoBrowser = false,
+    bool ConfigFallback = false);
 
 public sealed record CliParseResult(CliOptions? Options, string? Error)
 {
@@ -141,6 +143,7 @@ public static class CliArguments
           fluentdl-cli config set <key> [<value>] [--stdin] [--settings <path>]
           fluentdl-cli config unset <key> [--settings <path>]
           fluentdl-cli config show [--settings <path>]
+          fluentdl-cli config models [--fallback] [--settings <path>]
           fluentdl-cli auth login <tidal|spotify> [--no-browser] [--settings <path>]
           fluentdl-cli auth logout <tidal|spotify> [--settings <path>]
           fluentdl-cli auth status [--settings <path>]
@@ -166,6 +169,7 @@ public static class CliArguments
                               or with --stdin (keeps secrets out of shell history). Never prints values.
           config unset        Remove a setting from the CLI settings file.
           config show         Print the CLI settings. Secret keys are shown only as true/false.
+          config models       Query the configured AI fallback endpoint's /models list as JSON.
           auth login          Sign in interactively to TIDAL (PKCE + pasted redirect URL) or Spotify
                               (local loopback OAuth) and save the session to the CLI settings file.
           auth logout         Remove a saved TIDAL or Spotify session from the CLI settings file.
@@ -253,9 +257,13 @@ public static class CliArguments
         Options for config:
           --settings <path>   Use this settings file instead of the default CLI settings file.
           --stdin             (set) Read the value from stdin instead of the command line.
+          --fallback          (models) Query the configured backup AI fallback endpoint instead of primary.
           Keys: deezer-arl, qobuz-user-id, qobuz-auth-token, qobuz-app-id, qobuz-app-secret,
                 spotify-client-id, spotify-client-secret, tidal-client-id, tidal-client-secret,
-                download-dir, ffmpeg-path, ytdlp-path, file-wildcard, subfolders, replaygain
+                download-dir, ffmpeg-path, ytdlp-path, file-wildcard, subfolders, replaygain,
+                llm-match-enabled, llm-match-endpoint, llm-match-model, llm-match-api-key,
+                llm-match-fallback-endpoint, llm-match-fallback-model, llm-match-fallback-api-key
+          Endpoint presets: groq, gemini, openrouter, xai, openai, ollama
 
         Options for auth:
           --no-browser        (login) Print the authorize URL without launching a browser automatically.
@@ -271,7 +279,10 @@ public static class CliArguments
             FLUENTDL_DEEZER_ARL, FLUENTDL_QOBUZ_USER_ID, FLUENTDL_QOBUZ_AUTH_TOKEN, FLUENTDL_QOBUZ_APP_ID,
             FLUENTDL_QOBUZ_APP_SECRET, FLUENTDL_SPOTIFY_CLIENT_ID, FLUENTDL_SPOTIFY_CLIENT_SECRET,
             FLUENTDL_TIDAL_CLIENT_ID, FLUENTDL_TIDAL_CLIENT_SECRET, FLUENTDL_FFMPEG_PATH,
-            FLUENTDL_YTDLP_PATH, FLUENTDL_DOWNLOAD_DIR
+            FLUENTDL_YTDLP_PATH, FLUENTDL_DOWNLOAD_DIR, FLUENTDL_LLM_MATCH_ENABLED,
+            FLUENTDL_LLM_MATCH_ENDPOINT, FLUENTDL_LLM_MATCH_MODEL, FLUENTDL_LLM_MATCH_API_KEY,
+            FLUENTDL_LLM_MATCH_FALLBACK_ENDPOINT, FLUENTDL_LLM_MATCH_FALLBACK_MODEL,
+            FLUENTDL_LLM_MATCH_FALLBACK_API_KEY
         """;
 
     public static CliParseResult Parse(string[] args)
@@ -449,14 +460,20 @@ public static class CliArguments
             kind = CliCommandKind.ConfigUnset;
             expectedPositionals = 1;
         }
+        else if (string.Equals(sub, "models", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = CliCommandKind.ConfigModels;
+            expectedPositionals = 0;
+        }
         else
         {
-            return new CliParseResult(null, $"Unknown config subcommand '{sub}'. Use 'config path', 'config set', 'config unset', or 'config show'.");
+            return new CliParseResult(null, $"Unknown config subcommand '{sub}'. Use 'config path', 'config set', 'config unset', 'config show', or 'config models'.");
         }
 
         var rest = args[1..];
         string? settingsPath = null;
         var fromStdin = false;
+        var configFallback = false;
         var endOfOptions = false;
         var positionals = new List<string>();
 
@@ -492,6 +509,12 @@ public static class CliArguments
                 if (kind == CliCommandKind.ConfigSet && string.Equals(token, "--stdin", StringComparison.OrdinalIgnoreCase))
                 {
                     fromStdin = true;
+                    continue;
+                }
+
+                if (kind == CliCommandKind.ConfigModels && string.Equals(token, "--fallback", StringComparison.OrdinalIgnoreCase))
+                {
+                    configFallback = true;
                     continue;
                 }
 
@@ -548,7 +571,8 @@ public static class CliArguments
                 DryRun: false,
                 ConfigKey: key,
                 ConfigValue: value,
-                ConfigFromStdin: fromStdin),
+                ConfigFromStdin: fromStdin,
+                ConfigFallback: configFallback),
             null);
     }
 

@@ -92,7 +92,7 @@ internal static class Program
             return 0;
         }
 
-        if (options.Command is CliCommandKind.ConfigPath or CliCommandKind.ConfigSet or CliCommandKind.ConfigUnset or CliCommandKind.ConfigShow)
+        if (options.Command is CliCommandKind.ConfigPath or CliCommandKind.ConfigSet or CliCommandKind.ConfigUnset or CliCommandKind.ConfigShow or CliCommandKind.ConfigModels)
         {
             return await CliConfigCommands.RunAsync(
                 options,
