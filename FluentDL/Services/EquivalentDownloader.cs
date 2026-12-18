@@ -18,7 +18,7 @@ namespace FluentDL.Services;
 /// </summary>
 public sealed class EquivalentDownloader(SourceRegistry sources)
 {
-    public async Task<string?> DownloadAsync(string filePath, SongSearchObject song, IProgress<ProgressData> progress, bool strict = true, ConversionUpdateCallback? callback = default)
+    public async Task<string?> DownloadAsync(string filePath, SongSearchObject song, IProgress<ProgressData> progress, bool strict = true, ConversionUpdateCallback? callback = default, Action? onLlmMatched = null)
     {
         if (sources.TryGet<ISourceSession>(song.Source, out var session) && !session.IsConnected)
         {
@@ -36,12 +36,16 @@ public sealed class EquivalentDownloader(SourceRegistry sources)
 
         // Try Deezer first
         SongSearchObject? deezerEquivalent = null;
+        var deezerUsedLlm = false;
         try
         {
-            deezerEquivalent = (await Target(SourceIds.Deezer).FindEquivalentAsync(song, await Isrc(), CancellationToken.None, isrcOnly: strict)).Track;
+            var deezerMatch = await Target(SourceIds.Deezer).FindEquivalentAsync(song, await Isrc(), CancellationToken.None, isrcOnly: strict);
+            deezerEquivalent = deezerMatch.Track;
+            deezerUsedLlm = deezerMatch.UsedLlm;
             if (deezerEquivalent != null) // Found on Deezer
             {
                 var resultPath = await Download(SourceIds.Deezer).DownloadAsync(deezerEquivalent, filePath, new(quality), progress);
+                if (deezerUsedLlm) onLlmMatched?.Invoke();
                 callback?.Invoke(StatusLevel.Success, song, resultPath);
                 return resultPath;
             }
@@ -54,10 +58,12 @@ public sealed class EquivalentDownloader(SourceRegistry sources)
         // Not found on Deezer, try Qobuz
         try
         {
-            var qobuzEquivalent = (await Target(SourceIds.Qobuz).FindEquivalentAsync(song, await Isrc(), CancellationToken.None, isrcOnly: strict)).Track;
+            var qobuzMatch = await Target(SourceIds.Qobuz).FindEquivalentAsync(song, await Isrc(), CancellationToken.None, isrcOnly: strict);
+            var qobuzEquivalent = qobuzMatch.Track;
             if (qobuzEquivalent != null) // Found on Qobuz
             {
                 var resultPath = await Download(SourceIds.Qobuz).DownloadAsync(qobuzEquivalent, filePath, new(quality), progress);
+                if (qobuzMatch.UsedLlm) onLlmMatched?.Invoke();
                 callback?.Invoke(StatusLevel.Success, song, resultPath);
                 return resultPath;
             }
@@ -73,6 +79,7 @@ public sealed class EquivalentDownloader(SourceRegistry sources)
             try
             {
                 var resultPath = await Download(SourceIds.Deezer).DownloadAsync(deezerEquivalent, filePath, new(quality, Allow128Fallback: true), progress);
+                if (deezerUsedLlm) onLlmMatched?.Invoke();
                 callback?.Invoke(StatusLevel.Success, song, resultPath);
                 return resultPath;
             }
@@ -101,7 +108,8 @@ public sealed class EquivalentDownloader(SourceRegistry sources)
             throw new Exception("FFmpeg not initialized");
         }
 
-        var equivalent = (await Target(SourceIds.YouTube).FindEquivalentAsync(song, null, CancellationToken.None)).Track
+        var youtubeMatch = await Target(SourceIds.YouTube).FindEquivalentAsync(song, null, CancellationToken.None);
+        var equivalent = youtubeMatch.Track
             ?? throw new Exception("Equivalent not found in other sources");
         opusLocation = await Download(SourceIds.YouTube).DownloadAsync(equivalent, ApiHelper.RemoveExtension(filePath), new(DownloadQuality.AsServed), progress); // Download audio as opus
 
@@ -117,6 +125,7 @@ public sealed class EquivalentDownloader(SourceRegistry sources)
             convertedLocation = await SourceServices.AudioConverter.CreateMp3Async(opusLocation);
             await Task.Run(() => File.Delete(opusLocation));
         }
+        if (youtubeMatch.UsedLlm) onLlmMatched?.Invoke();
         callback?.Invoke(StatusLevel.Warning, song, convertedLocation); // Not perfect match
         return convertedLocation; // Return the converted location
     }

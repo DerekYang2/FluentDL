@@ -1810,11 +1810,11 @@ public sealed partial class QueuePage : Page
         ConversionRollbackErrorBar.IsOpen = false;
         UpdateLastResultsMenuState();
 
-        void conversionUpdateCallback(QueueObject sourceRow, StatusLevel level, SongSearchObject item, (int Queue, int Track) order)
+        void conversionUpdateCallback(QueueObject sourceRow, StatusLevel level, SongSearchObject item, (int Queue, int Track) order, bool usedLlm = false)
         {
             if (level is not (StatusLevel.Success or StatusLevel.Warning or StatusLevel.Error))
                 throw new Exception("Unspecified severity in callback");
-            conversionResults.Record(sourceRow, new ConversionResultEntry(level, item, order), liveRow: sourceRow);
+            conversionResults.Record(sourceRow, new ConversionResultEntry(level, item, order, usedLlm), liveRow: sourceRow);
             Interlocked.Exchange(ref recordedInRun, 1);
         }
 
@@ -1882,6 +1882,7 @@ public sealed partial class QueuePage : Page
 
                     SongSearchObject? newSongObj = null;
                     MatchKind? matchKind = null;
+                    var usedLlm = false;
                     string? fileLocation = null;
                     if (outputSource == SourceIds.Local && song.IsAlbum)
                     {
@@ -1891,7 +1892,7 @@ public sealed partial class QueuePage : Page
                     }
                     if (outputSource == SourceIds.Local)
                     {
-                        fileLocation = await downloads.DownloadObject(song, directory, progress, outcome.Report);
+                        fileLocation = await downloads.DownloadObject(song, directory, progress, outcome.Report, outcome.MarkLlmUsed);
                         newSongObj = song;
                     }
                     else
@@ -1899,6 +1900,7 @@ public sealed partial class QueuePage : Page
                         var match = await conversions.FindEquivalentAsync(QueueObject.Unwrap(song), outputSource, workerToken);
                         workerToken.ThrowIfCancellationRequested();
                         matchKind = match.Kind;
+                        usedLlm = match.UsedLlm;
                         newSongObj = match.Track;
                     }
 
@@ -1955,7 +1957,8 @@ public sealed partial class QueuePage : Page
                                                     isLocalDownload: true,
                                                     initialRetainedRow: merged ? replacement.Row : null,
                                                     displacedRows: replacement.DisplacedRows,
-                                                    rollbackState: conversionRollbackState),
+                                                    rollbackState: conversionRollbackState,
+                                                    usedLlm: outcome.UsedLlm),
                                                 liveRow: merged ? null : created);
                                             Interlocked.Exchange(ref recordedInRun, 1);
                                         }
@@ -1999,13 +2002,14 @@ public sealed partial class QueuePage : Page
                                                 isLocalDownload: false,
                                                 initialRetainedRow: merged ? replacement.Row : null,
                                                 displacedRows: replacement.DisplacedRows,
-                                                rollbackState: conversionRollbackState),
+                                                rollbackState: conversionRollbackState,
+                                                usedLlm: usedLlm),
                                             liveRow: merged ? null : created);
                                         Interlocked.Exchange(ref recordedInRun, 1);
                                     }
                                     else
                                     {
-                                        conversionUpdateCallback(song, badgeLevel, created ?? newSongObj, (index, 0));
+                                        conversionUpdateCallback(song, badgeLevel, created ?? newSongObj, (index, 0), usedLlm);
                                     }
                                 }
                             }
@@ -2218,17 +2222,23 @@ public sealed partial class QueuePage : Page
         if (selectedItem == SuccessTab)
         {
             var items = conversionResults.GetOrdered(QueueViewModel.Source, StatusLevel.Success);
+            var llmCount = items.Count(entry => entry.UsedLlm);
             ConversionListView.ItemsSource = items;
             TabInfoBar.Severity = InfoBarSeverity.Success;
-            TabInfoBar.Content = "Exact conversions using ISRC or other ids";
+            TabInfoBar.Content = llmCount > 0
+                ? $"Exact conversions using ISRC or other ids ({llmCount} matched with LLM fallback)"
+                : "Exact conversions using ISRC or other ids";
             NoConversionText.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
         else if (selectedItem == WarningTab)
         {
             var items = conversionResults.GetOrdered(QueueViewModel.Source, StatusLevel.Warning);
+            var llmCount = items.Count(entry => entry.UsedLlm);
             ConversionListView.ItemsSource = items;
             TabInfoBar.Severity = InfoBarSeverity.Warning;
-            TabInfoBar.Content = "Attempted conversions using metadata";
+            TabInfoBar.Content = llmCount > 0
+                ? $"Attempted conversions using metadata ({llmCount} matched with LLM fallback)"
+                : "Attempted conversions using metadata";
             NoConversionText.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
         else if (selectedItem == ErrorTab)

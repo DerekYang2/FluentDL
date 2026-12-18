@@ -8,6 +8,7 @@ using FluentDL.Core.Matching;
 using FluentDL.Core.Sources;
 using FluentDL.Helpers;
 using FluentDL.Models;
+using FluentDL.Services.Matching;
 using FluentDL.Services.Tidal;
 using static FluentDL.Services.Tidal.JsonApiDocument;
 
@@ -30,13 +31,15 @@ internal sealed class TidalSource : ISourceSession, IAccountLogin, ISearchSource
 
     private readonly TidalApi api;
     private readonly TidalPlaylistClient? playlists;
+    private readonly ILlmTrackMatcher? llmMatcher;
     private readonly SemaphoreSlim searchLock = new(1, 1);
     private SearchCursor? lastSearch;
 
-    public TidalSource(TidalApi api, TidalPlaylistClient? playlists = null)
+    public TidalSource(TidalApi api, TidalPlaylistClient? playlists = null, ILlmTrackMatcher? llmMatcher = null)
     {
         this.api = api;
         this.playlists = playlists;
+        this.llmMatcher = llmMatcher;
     }
 
     public Task<bool> CanCreatePlaylistAsync(CancellationToken token) => playlists?.CanCreateAsync(token) ?? Task.FromResult(false);
@@ -404,7 +407,27 @@ internal sealed class TidalSource : ISourceSession, IAccountLogin, ISearchSource
                 .Where(r => FuzzyMatch.AnyArtistMatches(song.Artists, r.Artists) && TitleNormalizer.Compact(r.Title).Replace("radioedit", "") == title)
                 .OrderBy(r => AlbumNamesMatch(song.AlbumName, r.AlbumName) ? 0 : 1)
                 .FirstOrDefault();
-            return new MatchResult(match, match != null ? MatchKind.Close : MatchKind.NotFound);
+            if (match != null)
+            {
+                return new MatchResult(match, MatchKind.Close);
+            }
+
+            if (IsConnected && llmMatcher != null)
+            {
+                var llmMatch = await llmMatcher.MatchAsync(
+                    song,
+                    Descriptor.Id,
+                    Descriptor.DisplayName,
+                    SearchPlayableCandidatesForLlmAsync,
+                    GetTrackAsync,
+                    token);
+                if (llmMatch != null)
+                {
+                    return new MatchResult(llmMatch, MatchKind.Close, UsedLlm: true);
+                }
+            }
+
+            return new MatchResult(null, MatchKind.NotFound);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -415,6 +438,12 @@ internal sealed class TidalSource : ISourceSession, IAccountLogin, ISearchSource
             Serilog.Log.Warning(e, "Matching {Title} on TIDAL failed", song.Title);
             return new MatchResult(null, MatchKind.NotFound);
         }
+    }
+
+    private async Task<IReadOnlyList<SongSearchObject>> SearchPlayableCandidatesForLlmAsync(string query, int limit, CancellationToken token)
+    {
+        var (results, _) = await SearchFirstPageAsync(query, albumMode: false, token);
+        return results.Take(limit).ToList();
     }
 
     /// <summary>

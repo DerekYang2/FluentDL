@@ -4,6 +4,7 @@ using FluentDL.Core.Contracts.Services;
 using FluentDL.Core.Sources;
 using FluentDL.Helpers;
 using FluentDL.Models;
+using FluentDL.Services.Matching;
 using FluentDL.Services.Playlists;
 
 namespace FluentDL.Services.Sources;
@@ -15,13 +16,16 @@ internal sealed partial class DeezerSource : ISourceSession, ISearchSource, ILin
     private readonly ILocalSettingsService settings;
     private readonly IAudioConverter audioConverter;
     private readonly DeezerPlaylistClient playlists;
+    private readonly ILlmTrackMatcher? llmMatcher;
 
-    public DeezerSource(ILocalSettingsService settings, IAudioConverter audioConverter) : this(settings, audioConverter, null) { }
+    public DeezerSource(ILocalSettingsService settings, IAudioConverter audioConverter, ILlmTrackMatcher? llmMatcher = null)
+        : this(settings, audioConverter, playlistClient: null, llmMatcher: llmMatcher) { }
 
-    internal DeezerSource(ILocalSettingsService settings, IAudioConverter audioConverter, DeezerPlaylistClient? playlistClient)
+    internal DeezerSource(ILocalSettingsService settings, IAudioConverter audioConverter, DeezerPlaylistClient? playlistClient, ILlmTrackMatcher? llmMatcher = null)
     {
         this.settings = settings;
         this.audioConverter = audioConverter;
+        this.llmMatcher = llmMatcher;
         playlists = playlistClient ?? new DeezerPlaylistClient(() => IsInitialized && deezerClient.GWApi.ActiveUserData?["checkForm"]?.ToString() is { Length: > 0 } apiToken
             ? new(deezerClient.ActiveARL, deezerClient.SID, apiToken, deezerClient, deezerClient.GWApi.ActiveUserData!["USER"]!["USER_ID"]!.ToString()) : null);
     }
@@ -58,8 +62,28 @@ internal sealed partial class DeezerSource : ISourceSession, ISearchSource, ILin
     public Task AddFromLinkAsync(ICollection<SongSearchObject> results, string url, LinkRequest request, UrlStatusUpdateCallback? status, CancellationToken token) =>
         request.IsFirstPage ? AddTracksFromLink(results, url, token, status, request.AlbumMode) : Task.CompletedTask;
 
-    public Task<MatchResult> FindEquivalentAsync(SongSearchObject song, string? isrc, CancellationToken token, bool isrcOnly = false) =>
-        CallbackResults.Match(callback => GetDeezerTrack(song, isrc, token, callback, isrcOnly));
+    public async Task<MatchResult> FindEquivalentAsync(SongSearchObject song, string? isrc, CancellationToken token, bool isrcOnly = false)
+    {
+        var result = await CallbackResults.Match(callback => GetDeezerTrack(song, isrc, token, callback, isrcOnly));
+        if (isrcOnly || result.Kind != MatchKind.NotFound || llmMatcher == null)
+            return result;
+
+        try
+        {
+            var matched = await llmMatcher.MatchAsync(
+                song,
+                Descriptor.Id,
+                Descriptor.DisplayName,
+                SearchPlayableCandidatesForLlmAsync,
+                GetReadableTrackAsync,
+                token);
+            return matched != null ? new MatchResult(matched, MatchKind.Close, UsedLlm: true) : result;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return new MatchResult(null, MatchKind.NotReported);
+        }
+    }
 
     public Task<string> DownloadAsync(SongSearchObject track, string pathWithoutExtension, DownloadRequest request, IProgress<ProgressData>? progress)
     {

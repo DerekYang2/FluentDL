@@ -510,176 +510,311 @@ namespace FluentDL.Services.Sources
         }
 
 
-        public async Task<YoutubeExplode.Search.VideoSearchResult?> GetSearchResult(SongSearchObject song)
-        {
-            // Convert artists csv to array
-            var artists = song.Artists.Split(", ");
-            for (int i = 0; i < artists.Length; i++)
-            {
-                artists[i] = artists[i].ToLower();
-            }
+        public Task<YoutubeExplode.Search.VideoSearchResult?> GetSearchResult(SongSearchObject song) =>
+            GetSearchResult(song, channelMatchOnly: false, CancellationToken.None);
 
-            // Durations can be seconds or clock text such as "6:10"; double.Parse threw on the latter (bug 6).
-            if (!DurationParser.TryParse(song.Duration, out var songDuration))
+        internal async Task<YoutubeExplode.Search.VideoSearchResult?> GetSearchResult(
+            SongSearchObject song,
+            bool channelMatchOnly,
+            CancellationToken token = default)
+        {
+            var artists = ParseArtistTokens(song.Artists);
+            if (artists.Length == 0 || string.IsNullOrWhiteSpace(song.Title))
             {
                 return null;
             }
 
-            var query = artists[0] + " " + song.Title; // TODO: maybe try other artists or even all if fail?
+            // Durations can be seconds or clock text such as "6:10"; double.Parse threw on the latter (bug 6).
+            if (!DurationParser.TryParse(song.Duration, out var songDuration) || songDuration <= TimeSpan.Zero)
+            {
+                return null;
+            }
+
+            var query = artists[0] + " " + song.Title;
             var ct = 0;
 
             var results = new List<YoutubeExplode.Search.VideoSearchResult>();
 
-            await foreach (var result in youtube.Search.GetVideosAsync(query))
+            await foreach (var result in youtube.Search.GetVideosAsync(query, token))
             {
-                var id = result.Id;
-                var author = result.Author;
-                var title = result.Title;
-                var duration = result.Duration;
-                double totalSeconds = TimeSpan.Parse(duration?.ToString() ?? "0").TotalSeconds;
+                if (result.Duration is not { } duration)
+                {
+                    continue;
+                }
 
-                if (Math.Abs(totalSeconds - songDuration.TotalSeconds) <= 1)
+                if (Math.Abs(duration.TotalSeconds - songDuration.TotalSeconds) <= 1
+                    && IsAcceptableYoutubeCandidate(song, result.Title, result.Author.ChannelTitle, string.Empty, duration))
                 {
                     results.Add(result);
                 }
 
-                if (results.Count > 0 && (++ct >= 25 || results.Count >= 5)) // If total results is 10 or more or 5 results are found
+                if (results.Count > 0 && (++ct >= 25 || results.Count >= 5))
                 {
                     break;
                 }
             }
 
-            // 1: if author contains artist name and title matches 
-            // 2: if author contains artist name
-            // 3: if title contains song title and artist name and has "audio" in title
-            // 4: if title contains song title and artist name
-            // 5: if title contains song title and has "audio" in title
-            // 6: if title contains song title
-            // 7: take the first result
+            // Only accept passes that match BOTH title and artist so channel-only (label/curator channels),
+            // title-only, or first-result fallbacks never return unrelated videos.
+            // 1: channel contains artist name and video title matches song title
+            // 2: video title contains song title, artist name, and "audio"
+            // 3: video title contains song title and artist name
+            return SelectBestVideoResult(results, song.Title, artists, channelMatchOnly);
+        }
 
-            // Pass 1
-            foreach (var result in results)
+        internal static YoutubeExplode.Search.VideoSearchResult? SelectBestVideoResult(
+            IReadOnlyList<YoutubeExplode.Search.VideoSearchResult> results,
+            string sourceTitle,
+            string[] artists,
+            bool channelMatchOnly = false)
+        {
+            if (results.Count == 0 || artists.Length == 0)
             {
-                var videoAuthor = result.Author.ChannelTitle.ToLower();
-                var pruneTitle = TitleNormalizer.Compact(result.Title);
-                var songTitle = TitleNormalizer.Compact(song.Title);
-
-                if (pruneTitle.Contains(songTitle))
-                {
-                    foreach (var artistName in artists)
-                    {
-                        if (videoAuthor.Contains(artistName))
-                        {
-                            return result;
-                        }
-                    }
-                }
+                return null;
             }
 
-
-            // Pass 2
+            // Pass 1: channel contains artist AND video title matches song title
             foreach (var result in results)
             {
-                var videoAuthor = result.Author.ChannelTitle.ToLower();
+                var videoAuthor = result.Author.ChannelTitle.ToLowerInvariant();
+                if (!IsVideoTitleMatch(result.Title, sourceTitle))
+                {
+                    continue;
+                }
+
                 foreach (var artistName in artists)
                 {
-                    if (videoAuthor.Contains(artistName))
+                    if (videoAuthor.Contains(artistName, StringComparison.Ordinal))
                     {
                         return result;
                     }
                 }
             }
 
-            // Pass 3
+            if (channelMatchOnly)
+            {
+                return null;
+            }
+
+            // Pass 2: video title matches song title, contains an artist name, and mentions "audio"
             foreach (var result in results)
             {
-                var pruneTitle = TitleNormalizer.Compact(result.Title);
-                var songTitle = TitleNormalizer.Compact(song.Title);
-
-                bool containsOneArtist = false;
-                foreach (var artist in artists)
+                if (!IsVideoTitleMatch(result.Title, sourceTitle))
                 {
-                    if (result.Title.ToLower().Contains(artist)) // If title contains at least one artist
-                    {
-                        containsOneArtist = true;
-                        break;
-                    }
+                    continue;
                 }
 
-                if (pruneTitle.Contains(songTitle) && containsOneArtist && result.Title.ToLower().Contains("audio"))
+                var lowerTitle = result.Title.ToLowerInvariant();
+                if (lowerTitle.Contains("audio", StringComparison.Ordinal)
+                    && artists.Any(artist => lowerTitle.Contains(artist, StringComparison.Ordinal)))
                 {
                     return result;
                 }
             }
 
-            // Pass 4
+            // Pass 3: video title matches song title and contains an artist name
             foreach (var result in results)
             {
-                var pruneTitle = TitleNormalizer.Compact(result.Title);
-                var songTitle = TitleNormalizer.Compact(song.Title);
-
-                bool containsOneArtist = false;
-                foreach (var artist in artists)
+                if (!IsVideoTitleMatch(result.Title, sourceTitle))
                 {
-                    if (result.Title.ToLower().Contains(artist)) // If title contains at least one artist
-                    {
-                        containsOneArtist = true;
-                        break;
-                    }
+                    continue;
                 }
 
-                if (pruneTitle.Contains(songTitle) && containsOneArtist)
+                var lowerTitle = result.Title.ToLowerInvariant();
+                if (artists.Any(artist => lowerTitle.Contains(artist, StringComparison.Ordinal)))
                 {
                     return result;
                 }
             }
 
-            // Pass 5
-            foreach (var result in results)
-            {
-                var pruneTitle = TitleNormalizer.Compact(result.Title);
-                var songTitle = TitleNormalizer.Compact(song.Title);
-                if (pruneTitle.Contains(songTitle) && result.Title.ToLower().Contains("audio"))
-                {
-                    return result;
-                }
-            }
-
-
-            // Pass 6
-            foreach (var result in results)
-            {
-                var pruneTitle = TitleNormalizer.Compact(result.Title);
-                var songTitle = TitleNormalizer.Compact(song.Title);
-                if (pruneTitle.Contains(songTitle))
-                {
-                    return result;
-                }
-            }
-
-            // Pass 7
-            if (results.Count > 0)
-            {
-                return results[0];
-            }
-
-            // If no results found
             return null;
+        }
+
+        internal static string[] ParseArtistTokens(string? artistsCsv) =>
+            string.IsNullOrWhiteSpace(artistsCsv)
+                ? []
+                : artistsCsv
+                    .Split(", ", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Select(a => a.ToLowerInvariant())
+                    .Where(a => a.Length > 0)
+                    .ToArray();
+
+        internal static bool IsCompilationAlbumArtist(string? artistName)
+        {
+            if (string.IsNullOrWhiteSpace(artistName))
+            {
+                return false;
+            }
+
+            var normalized = artistName.Trim().ToLowerInvariant();
+            return normalized is "various artists" or "various" or "群星" or "soundtrack" or "original soundtrack";
+        }
+
+        internal static bool IsYoutubeArtistMatch(string? candidateArtist, string? sourceArtist)
+        {
+            if (string.IsNullOrWhiteSpace(candidateArtist) || string.IsNullOrWhiteSpace(sourceArtist))
+            {
+                return false;
+            }
+
+            var candPruned = TextNormalization.PrunePunctuation(candidateArtist.ToLowerInvariant());
+            var srcPruned = TextNormalization.PrunePunctuation(sourceArtist.ToLowerInvariant());
+            if (candPruned.Length == 0 || srcPruned.Length == 0)
+            {
+                return false;
+            }
+
+            if (string.Equals(candPruned, srcPruned, StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            // Guard short ASCII artist names ("99", "AI", "V") from matching inside unrelated longer artist names
+            // ("Nonexistent Indie Band 999", "The Chainsmokers"), while preserving bilingual/suffixed credits
+            // such as "IZ*ONE (아이즈원)", "Way Ched (웨이체드)", and "摩登兄弟刘宇宁".
+            var shorter = candPruned.Length <= srcPruned.Length ? candPruned : srcPruned;
+            var hasNonAscii = shorter.Any(c => c > 127);
+            if (!hasNonAscii && shorter.Length < 4)
+            {
+                return false;
+            }
+            if (hasNonAscii && shorter.Length < 2)
+            {
+                return false;
+            }
+
+            return FuzzyMatch.CloseMatch(candidateArtist, sourceArtist);
+        }
+
+        internal static bool IsYoutubeTitleMatch(string? candidateTitle, string? sourceTitle)
+        {
+            if (string.IsNullOrWhiteSpace(candidateTitle) || string.IsNullOrWhiteSpace(sourceTitle))
+            {
+                return false;
+            }
+
+            var candPruned = TextNormalization.PrunePunctuation(candidateTitle.ToLowerInvariant());
+            var srcPruned = TextNormalization.PrunePunctuation(sourceTitle.ToLowerInvariant());
+            if (candPruned.Length == 0 || srcPruned.Length == 0)
+            {
+                return false;
+            }
+
+            if (string.Equals(candPruned, srcPruned, StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            // Compare base titles before parentheticals/remaster tags ("Dreams (2004 Remaster)" <-> "Dreams",
+            // "若梦 (《与君歌》电视剧主题曲)" <-> "若梦"). Version/live/remix safety is checked separately.
+            var candMain = TitleNormalizer.Compact(TitleNormalizer.MainTitle(candidateTitle));
+            var srcMain = TitleNormalizer.Compact(TitleNormalizer.MainTitle(sourceTitle));
+            if (candMain.Length > 0 && srcMain.Length > 0 && string.Equals(candMain, srcMain, StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            // Allow bilingual/subtitled containment ("사랑을 했다 (LOVE SCENARIO)" <-> "LOVE SCENARIO")
+            // while guarding very short Latin strings against matching inside unrelated words.
+            var shorter = candPruned.Length <= srcPruned.Length ? candPruned : srcPruned;
+            var hasNonAscii = shorter.Any(c => c > 127);
+            if ((hasNonAscii && shorter.Length >= 2) || shorter.Length >= 4)
+            {
+                if (candPruned.Contains(srcPruned, StringComparison.Ordinal)
+                    || srcPruned.Contains(candPruned, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        internal static bool IsVideoTitleMatch(string? videoTitle, string? sourceTitle)
+        {
+            if (string.IsNullOrWhiteSpace(videoTitle) || string.IsNullOrWhiteSpace(sourceTitle))
+            {
+                return false;
+            }
+
+            var videoCompact = TitleNormalizer.Compact(videoTitle);
+            var sourceCompact = TitleNormalizer.Compact(sourceTitle);
+            if (sourceCompact.Length > 0 && videoCompact.Contains(sourceCompact, StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            var sourceMain = TitleNormalizer.Compact(TitleNormalizer.MainTitle(sourceTitle));
+            var hasNonAscii = sourceMain.Any(c => c > 127);
+            if ((hasNonAscii && sourceMain.Length >= 2) || sourceMain.Length >= 4)
+            {
+                return videoCompact.Contains(sourceMain, StringComparison.Ordinal);
+            }
+
+            return false;
+        }
+
+        internal static bool IsAcceptableYoutubeCandidate(
+            SongSearchObject source,
+            string? candidateTitle,
+            string? candidateArtists,
+            string? candidateAlbum,
+            TimeSpan? candidateDuration)
+        {
+            var candidate = new SongSearchObject
+            {
+                Source = SourceIds.YouTube,
+                Id = "candidate",
+                Title = candidateTitle ?? string.Empty,
+                Artists = candidateArtists ?? string.Empty,
+                AlbumName = candidateAlbum ?? string.Empty,
+                Duration = candidateDuration is { } d && d > TimeSpan.Zero
+                    ? ((int)Math.Round(d.TotalSeconds)).ToString(CultureInfo.InvariantCulture)
+                    : string.Empty,
+            };
+
+            return Matching.LlmMatchGuardrails.IsAcceptableCandidate(source, candidate, out _);
         }
 
         public async Task<SongSearchObject?> GetYoutubeTrack(SongSearchObject songObj, CancellationToken token = default, ConversionUpdateCallback? callback = null)
         {
-            // Convert artists csv to array
-            var artists = songObj.Artists.Split(", ");
-            for (int i = 0; i < artists.Length; i++)
+            var ytmTrack = await TryGetYoutubeMusicTrackAsync(songObj, token);
+            if (ytmTrack != null)
             {
-                artists[i] = artists[i].ToLower();
+                callback?.Invoke(StatusLevel.Warning, ytmTrack); // Not found by ISRC
+                return ytmTrack;
             }
 
-            var artistName = songObj.Artists.Split(", ")[0]; // Get one artist
+            if (token.IsCancellationRequested)
+            {
+                return null;
+            }
+
+            var videoTrack = await TryGetYoutubeVideoTrackAsync(songObj, channelMatchOnly: false, token);
+            if (videoTrack != null)
+            {
+                callback?.Invoke(StatusLevel.Warning, videoTrack); // Not found by ISRC
+                return videoTrack;
+            }
+
+            if (!token.IsCancellationRequested)
+            {
+                callback?.Invoke(StatusLevel.Error, songObj);  // Show error badge with original object
+            }
+            return null;
+        }
+
+        internal async Task<SongSearchObject?> TryGetYoutubeMusicTrackAsync(SongSearchObject songObj, CancellationToken token = default)
+        {
+            var artists = ParseArtistTokens(songObj.Artists);
+            if (artists.Length == 0 || string.IsNullOrWhiteSpace(songObj.Title))
+            {
+                return null;
+            }
+
+            var artistName = songObj.Artists.Split(", ", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)[0];
             var trackName = songObj.Title;
             var albumName = songObj.AlbumName;
-            var albumQuery = $"{artistName} {albumName}";
 
             // A live or re-recorded version can contain the title ("夜に駆ける (From "THE FIRST TAKE")"), so when the
             // song's length is known, a title match within 3 s of it wins. A title match of another length is kept and
@@ -690,64 +825,77 @@ namespace FluentDL.Services.Sources
             SongVideoInfo? otherLength = null;
 
             int ct = 0;
-            try
+            if (!string.IsNullOrWhiteSpace(albumName))
             {
-                // Start searching through albums
-                await foreach (var result in ytm.SearchAsync(albumQuery, SearchCategory.Albums))
+                var albumQuery = $"{artistName} {albumName}";
+                try
                 {
-                    if (token.IsCancellationRequested) return null; // Check if task is cancelled
-                    if (ct++ >= 5) break;
-
-                    var browseId = await ytm.GetAlbumBrowseIdAsync(result.Id); // Get the browse id
-                    var album = await ytm.GetAlbumInfoAsync(browseId);
-
-                    // Ensure album artist matches
-                    bool oneArtistMatch = album.Artists.Any(queryArtist => artists.Any(artist => FuzzyMatch.CloseMatch(queryArtist.Name, artist)));
-
-                        if (oneArtistMatch && FuzzyMatch.CloseMatch(album.Name, albumName)) // This album result substring matches
+                    // Start searching through albums
+                    await foreach (var result in ytm.SearchAsync(albumQuery, SearchCategory.Albums))
                     {
-                        var playlistUrl = $"https://music.youtube.com/playlist?list={album.Id}";
+                        if (token.IsCancellationRequested) return null; // Check if task is cancelled
+                        if (ct++ >= 5) break;
 
-                        try
+                        var browseId = await ytm.GetAlbumBrowseIdAsync(result.Id); // Get the browse id
+                        var album = await ytm.GetAlbumInfoAsync(browseId);
+
+                        // Match album artist or soundtrack/compilation albums (individual track artists are checked below).
+                        bool albumArtistOk = album.Artists.Any(queryArtist =>
+                            IsCompilationAlbumArtist(queryArtist.Name)
+                            || artists.Any(artist => IsYoutubeArtistMatch(queryArtist.Name, artist)));
+
+                        if (albumArtistOk && FuzzyMatch.CloseMatch(album.Name, albumName))
                         {
-                            await foreach (var playlistVideo in youtube.Playlists.GetVideosAsync(playlistUrl, token))
+                            var playlistUrl = $"https://music.youtube.com/playlist?list={album.Id}";
+
+                            try
                             {
-                                var song = await GetSongVideoInfoAsync(playlistVideo.Id, token);
-                                if (token.IsCancellationRequested)
+                                await foreach (var playlistVideo in youtube.Playlists.GetVideosAsync(playlistUrl, token))
                                 {
-                                    return null;
-                                }
-
-                                oneArtistMatch = song.Artists.Any(queryArtist => artists.Any(artist => FuzzyMatch.CloseMatch(queryArtist.Name, artist)));
-
-                                if (oneArtistMatch && FuzzyMatch.CloseMatch(song.Name, trackName) && !SameLength(song.Duration))
-                                {
-                                    otherLength ??= song;
-                                }
-                                else if (oneArtistMatch && FuzzyMatch.CloseMatch(song.Name, trackName))
-                                {
-                                    var retObj = await ConvertSongSearchObject(song);
-                                    if (retObj != null)
+                                    var song = await GetSongVideoInfoAsync(playlistVideo.Id, token);
+                                    if (token.IsCancellationRequested)
                                     {
-                                        callback?.Invoke(StatusLevel.Warning, retObj); // Not found by ISRC
-                                        return retObj;
+                                        return null;
+                                    }
+
+                                    var songArtistMatch = song.Artists.Any(queryArtist => artists.Any(artist => IsYoutubeArtistMatch(queryArtist.Name, artist)));
+                                    var candidateArtists = string.Join(", ", song.Artists.Select(a => a.Name));
+
+                                    if (!songArtistMatch
+                                        || !IsYoutubeTitleMatch(song.Name, trackName)
+                                        || !IsAcceptableYoutubeCandidate(songObj, song.Name, candidateArtists, song.Album?.Name ?? album.Name, song.Duration))
+                                    {
+                                        continue;
+                                    }
+
+                                    if (!SameLength(song.Duration))
+                                    {
+                                        otherLength ??= song;
+                                    }
+                                    else
+                                    {
+                                        var retObj = await ConvertSongSearchObject(song);
+                                        if (retObj != null)
+                                        {
+                                            return retObj;
+                                        }
                                     }
                                 }
                             }
-                        }
-                        catch (Exception e) // Can crash on invalid playlist or token cancel (for some reason)
-                        {
-                            Debug.WriteLine("Error loading playlist: " + e.Message);
-                            if (token.IsCancellationRequested) return null;
-                            // Otherwise try the next album, then the song and video searches below (bug 5: a failed
-                            // album used to end the whole match).
+                            catch (Exception e) // Can crash on invalid playlist or token cancel (for some reason)
+                            {
+                                Debug.WriteLine("Error loading playlist: " + e.Message);
+                                if (token.IsCancellationRequested) return null;
+                                // Otherwise try the next album, then the song and video searches below (bug 5: a failed
+                                // album used to end the whole match).
+                            }
                         }
                     }
                 }
-            }
-            catch (Exception e)
-            {
-                Debug.WriteLine("Error searching for album: " + e.ToString());
+                catch (Exception e)
+                {
+                    Debug.WriteLine("Error searching for album: " + e.ToString());
+                }
             }
 
             // Try searching without album
@@ -759,53 +907,62 @@ namespace FluentDL.Services.Sources
                 {
                     if (ct++ >= 20) break; // ct was never incremented, so this never stopped the search (bug 4)
                     if (token.IsCancellationRequested) return null; // Check if task is cancelled
-                    if (TextNormalization.PrunePunctuation(songObj.Title.ToLower()).Equals(TextNormalization.PrunePunctuation(res.Name.ToLower())))
+                    if (IsYoutubeTitleMatch(res.Name, trackName))
                     {
-                        var fullRes = await GetSongVideoInfoAsync(res.Id);
-                        foreach (var artistResult in fullRes.Artists)
+                        var fullRes = await GetSongVideoInfoAsync(res.Id, token);
+                        var candidateArtists = string.Join(", ", fullRes.Artists.Select(a => a.Name));
+                        if (!IsAcceptableYoutubeCandidate(songObj, fullRes.Name, candidateArtists, fullRes.Album?.Name, fullRes.Duration))
                         {
-                            if (artists.Any(artist => FuzzyMatch.CloseMatch(artistResult.Name, artist)) && !SameLength(fullRes.Duration))
-                            {
-                                otherLength ??= fullRes;
-                                break;
-                            }
-                            if (artists.Any(artist => FuzzyMatch.CloseMatch(artistResult.Name, artist)))
-                            {
-                                var retObj = await ConvertSongSearchObject(fullRes);
-                                callback?.Invoke(StatusLevel.Warning, retObj); // Not found by ISRC
-                                return retObj;
-                            }
+                            continue;
+                        }
+
+                        var artistMatched = fullRes.Artists.Any(artistResult =>
+                            artists.Any(artist => IsYoutubeArtistMatch(artistResult.Name, artist)));
+                        if (!artistMatched)
+                        {
+                            continue;
+                        }
+
+                        if (!SameLength(fullRes.Duration))
+                        {
+                            otherLength ??= fullRes;
+                            continue;
+                        }
+
+                        var retObj = await ConvertSongSearchObject(fullRes);
+                        if (retObj != null)
+                        {
+                            return retObj;
                         }
                     }
                 }
-            } catch (Exception e)
+            }
+            catch (Exception e)
             {
                 Debug.WriteLine("Error searching without album: " + e.ToString());
             }
 
-            // A title match of another length, which these searches used to return before checking length
+            // A title match of another length (still artist-, version-, and duration-bounded)
             if (otherLength != null && await ConvertSongSearchObject(otherLength) is { } otherLengthObj)
             {
-                callback?.Invoke(StatusLevel.Warning, otherLengthObj); // Not found by ISRC
                 return otherLengthObj;
             }
 
-            // Fall back to searching for videos
-            var searchResult = await GetSearchResult(songObj);
-            if (searchResult == null)
+            return null;
+        }
+
+        internal async Task<SongSearchObject?> TryGetYoutubeVideoTrackAsync(
+            SongSearchObject songObj,
+            bool channelMatchOnly,
+            CancellationToken token = default)
+        {
+            var searchResult = await GetSearchResult(songObj, channelMatchOnly, token);
+            if (searchResult == null || token.IsCancellationRequested)
             {
-                callback?.Invoke(StatusLevel.Error, songObj);  // Show error badge with original object
                 return null;
             }
 
-            var ret = await GetTrack(searchResult.Id);
-            if (ret == null) // If not found
-            {
-                callback?.Invoke(StatusLevel.Error, songObj);  // Show error badge with original object
-                return null;
-            }
-            callback?.Invoke(StatusLevel.Warning, ret); // Not found by ISRC
-            return ret;
+            return await GetTrack(searchResult.Id);
         }
 
         // Largest image ends in maxresdefault.webp

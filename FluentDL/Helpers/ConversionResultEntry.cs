@@ -43,11 +43,13 @@ public sealed class ConversionResultEntry : INotifyPropertyChanged
     public ConversionResultEntry(
         StatusLevel level,
         SongSearchObject item,
-        (int Queue, int Track) order)
+        (int Queue, int Track) order,
+        bool usedLlm = false)
     {
         Level = level;
         Item = item;
         Order = order;
+        UsedLlm = usedLlm;
         DurationMismatchNote = string.Empty;
         KnownDisplacedRows = new List<QueueObject>();
         ActiveDisplacedRows = new List<QueueObject>();
@@ -63,7 +65,8 @@ public sealed class ConversionResultEntry : INotifyPropertyChanged
         bool isLocalDownload = false,
         QueueObject? initialRetainedRow = null,
         IReadOnlyList<QueueObject>? displacedRows = null,
-        ConversionRollbackState? rollbackState = null)
+        ConversionRollbackState? rollbackState = null,
+        bool usedLlm = false)
     {
         ArgumentNullException.ThrowIfNull(beforeItem);
         ArgumentNullException.ThrowIfNull(afterQueueRow);
@@ -82,6 +85,7 @@ public sealed class ConversionResultEntry : INotifyPropertyChanged
         RollbackState = rollbackState ?? new ConversionRollbackState();
         _mergedWithExisting = mergedWithExisting;
         IsLocalDownload = isLocalDownload;
+        UsedLlm = usedLlm;
         HasDurationMismatch = ComputeDurationMismatch(beforeItem, afterQueueRow, out var durationMismatchNote);
         DurationMismatchNote = durationMismatchNote;
     }
@@ -101,6 +105,7 @@ public sealed class ConversionResultEntry : INotifyPropertyChanged
     public IReadOnlyList<QueueObject> DisplacedRows => ActiveDisplacedRows;
     public ConversionRollbackState RollbackState { get; }
     public bool IsLocalDownload { get; }
+    public bool UsedLlm { get; }
     public bool HasDurationMismatch { get; }
     public string DurationMismatchNote { get; }
 

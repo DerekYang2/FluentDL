@@ -1,5 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using FluentDL.Core.Sources;
+using FluentDL.Services.Matching;
 
 namespace FluentDL.Cli.Settings;
 
@@ -45,6 +47,7 @@ internal static class CliConfigCommands
             CliCommandKind.ConfigSet => await SetAsync(options, path, stdout, stderr, openStdin, ct),
             CliCommandKind.ConfigUnset => Unset(options, path, stdout, stderr),
             CliCommandKind.ConfigShow => Show(path, !string.IsNullOrWhiteSpace(options.SettingsPath), stdout, stderr, getEnv),
+            CliCommandKind.ConfigModels => await ListModelsAsync(options, stdout, stderr, getEnv, ct),
             _ => Fail(stdout, stderr, 2, "Unknown config subcommand."),
         };
     }
@@ -171,6 +174,48 @@ internal static class CliConfigCommands
             ["settings"] = settings,
             ["secrets"] = secrets,
             ["environmentOverrides"] = environment,
+        });
+    }
+
+    private static async Task<int> ListModelsAsync(
+        CliOptions options,
+        TextWriter stdout,
+        TextWriter stderr,
+        Func<string, string?> getEnv,
+        CancellationToken ct)
+    {
+        var loaded = CliSettingsService.Load(
+            explicitSettingsPath: options.SettingsPath,
+            diagnostics: stderr,
+            getEnvironmentVariable: getEnv);
+
+        var endpointKey = options.ConfigFallback ? SettingKeys.LlmMatchFallbackEndpoint : SettingKeys.LlmMatchEndpoint;
+        var apiKeyKey = options.ConfigFallback ? SettingKeys.LlmMatchFallbackApiKey : SettingKeys.LlmMatchApiKey;
+        var modelKey = options.ConfigFallback ? SettingKeys.LlmMatchFallbackModel : SettingKeys.LlmMatchModel;
+
+        var endpoint = LlmMatchGuardrails.ResolvePresetOrEndpoint(await loaded.ReadSettingAsync<string>(endpointKey));
+        var apiKey = (await loaded.ReadSettingAsync<string>(apiKeyKey))?.Trim() ?? string.Empty;
+        var model = (await loaded.ReadSettingAsync<string>(modelKey))?.Trim() ?? string.Empty;
+
+        using var handler = new HttpClientHandler { AllowAutoRedirect = false };
+        using var httpClient = new HttpClient(handler);
+        using var matcher = new OpenAiCompatibleLlmTrackMatcher(loaded, injectedHttpClient: httpClient);
+
+        var result = await matcher.ListModelsAsync(new LlmProviderConfig(endpoint, apiKey, model), ct);
+        if (!result.Succeeded)
+            return Fail(stdout, stderr, 1, result.Message);
+
+        var modelsArray = new JsonArray();
+        foreach (var item in result.Models)
+            modelsArray.Add(item);
+
+        return Write(stdout, 0, new JsonObject
+        {
+            ["ok"] = true,
+            ["role"] = options.ConfigFallback ? "fallback" : "primary",
+            ["endpoint"] = endpoint,
+            ["count"] = result.Models.Count,
+            ["models"] = modelsArray,
         });
     }
 

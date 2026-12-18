@@ -167,7 +167,7 @@ public sealed class DownloadService(SourceRegistry sources, EquivalentDownloader
         }
     }
 
-    private async Task<string> DownloadTrackInternal(SongSearchObject song, string directory, IProgress<ProgressData> progress, ConversionUpdateCallback? callback = default)
+    private async Task<string> DownloadTrackInternal(SongSearchObject song, string directory, IProgress<ProgressData> progress, ConversionUpdateCallback? callback = default, Action? onLlmMatched = null)
     {
         using var operation = LogContext.PushProperty("OperationId", Guid.NewGuid().ToString("N"));
         var timer = Stopwatch.StartNew();
@@ -175,7 +175,7 @@ public sealed class DownloadService(SourceRegistry sources, EquivalentDownloader
         Log.Information("Track download started; provider {Provider}", song.Source);
         try
         {
-            var path = await DownloadTrackCore(song, directory, trackProgress, callback);
+            var path = await DownloadTrackCore(song, directory, trackProgress, callback, onLlmMatched);
             if (!string.IsNullOrEmpty(path))
             {
                 Log.Information("Track download completed in {ElapsedMilliseconds} ms", timer.ElapsedMilliseconds);
@@ -195,7 +195,7 @@ public sealed class DownloadService(SourceRegistry sources, EquivalentDownloader
         finally { trackProgress.Finish(); }
     }
 
-    private async Task<string> DownloadTrackCore(SongSearchObject song, string directory, IProgress<ProgressData> progress, ConversionUpdateCallback? callback)
+    private async Task<string> DownloadTrackCore(SongSearchObject song, string directory, IProgress<ProgressData> progress, ConversionUpdateCallback? callback, Action? onLlmMatched = null)
     {
         // Spotify and YouTube search rows lack full metadata; TIDAL searches and playlists lack their track number.
         if (((song.Source == SourceIds.Spotify && (string.IsNullOrWhiteSpace(song.ReleaseDate) || string.IsNullOrWhiteSpace(song.TrackPosition)))
@@ -261,7 +261,7 @@ public sealed class DownloadService(SourceRegistry sources, EquivalentDownloader
                         Log.Information("TIDAL direct download unavailable; using an equivalent: {Reason}", e.Message);
                     }
                 }
-                resultPath ??= await equivalents.DownloadAsync(locationNoExt, song, progress, false, callback);
+                resultPath ??= await equivalents.DownloadAsync(locationNoExt, song, progress, false, callback, onLlmMatched);
 
                 if (resultPath != null)
                 {
@@ -297,7 +297,7 @@ public sealed class DownloadService(SourceRegistry sources, EquivalentDownloader
         return string.Empty;
     }
 
-    public async Task<string> DownloadObject(SongSearchObject song, string directory, IProgress<ProgressData> progress, ConversionUpdateCallback? callback = default)
+    public async Task<string> DownloadObject(SongSearchObject song, string directory, IProgress<ProgressData> progress, ConversionUpdateCallback? callback = default, Action? onLlmMatched = null)
     {
         using var activity = FluentDL.Helpers.ApplicationActivity.Gate.EnterWork();
         await EnsureDownloadAccessAsync([song]);
@@ -334,7 +334,7 @@ public sealed class DownloadService(SourceRegistry sources, EquivalentDownloader
             }
         }
 
-        var path = await DownloadTrackInternal(song, directory, progress, callback);
+        var path = await DownloadTrackInternal(song, directory, progress, callback, onLlmMatched);
         if (!string.IsNullOrEmpty(path))
         {
             await ReplayGainDownloads.TagTrackAsync(path);
