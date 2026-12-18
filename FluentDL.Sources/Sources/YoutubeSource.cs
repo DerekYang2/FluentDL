@@ -49,20 +49,47 @@ internal sealed partial class YoutubeSource : ISearchSource, ILinkSource, IConve
     // YouTube matches by title and artist only, so the ISRC is not used.
     public async Task<MatchResult> FindEquivalentAsync(SongSearchObject song, string? isrc, CancellationToken token, bool isrcOnly = false)
     {
-        var result = await CallbackResults.Match(callback => GetYoutubeTrack(song, token, callback));
-        if (isrcOnly || result.Kind != MatchKind.NotFound || llmMatcher == null)
-            return result;
-
         try
         {
-            var matched = await llmMatcher.MatchAsync(
-                song,
-                Descriptor.Id,
-                Descriptor.DisplayName,
-                SearchPlayableCandidatesForLlmAsync,
-                HydrateTrackForLlmAsync,
-                token);
-            return matched != null ? new MatchResult(matched, MatchKind.Close) : result;
+            // 1. Confident official YouTube Music passes (album, song, and bounded other-length match).
+            var ytmTrack = await TryGetYoutubeMusicTrackAsync(song, token);
+            if (ytmTrack != null)
+                return new MatchResult(ytmTrack, MatchKind.Close);
+
+            if (token.IsCancellationRequested)
+                return new MatchResult(null, MatchKind.NotReported);
+
+            // 2. When AI fallback is enabled, run it BEFORE lower-confidence regular-YouTube fan video passes
+            //    so cross-script or remaster misses (e.g. Della -> 丁噹, Zhou Shen -> 周深) recover official
+            //    YouTube Music studio audio instead of falling down to fan reuploads or mashups.
+            if (!isrcOnly && llmMatcher != null && await llmMatcher.IsEnabledAsync())
+            {
+                var llmMatched = await llmMatcher.MatchAsync(
+                    song,
+                    Descriptor.Id,
+                    Descriptor.DisplayName,
+                    SearchPlayableCandidatesForLlmAsync,
+                    HydrateTrackForLlmAsync,
+                    token);
+                if (llmMatched != null)
+                    return new MatchResult(llmMatched, MatchKind.Close);
+
+                if (token.IsCancellationRequested)
+                    return new MatchResult(null, MatchKind.NotReported);
+
+                // Still allow an artist's own channel upload (Pass 1) if the LLM missed or was temporarily unavailable,
+                // without letting unofficial third-party fan video passes override an LLM rejection.
+                var officialChannelVideo = await TryGetYoutubeVideoTrackAsync(song, channelMatchOnly: true, token);
+                return officialChannelVideo != null
+                    ? new MatchResult(officialChannelVideo, MatchKind.Close)
+                    : new MatchResult(null, MatchKind.NotFound);
+            }
+
+            // 3. Deterministic fallback when AI matching is disabled: artist+title verified regular YouTube videos.
+            var videoTrack = await TryGetYoutubeVideoTrackAsync(song, channelMatchOnly: false, token);
+            return videoTrack != null
+                ? new MatchResult(videoTrack, MatchKind.Close)
+                : new MatchResult(null, MatchKind.NotFound);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -73,7 +100,66 @@ internal sealed partial class YoutubeSource : ISearchSource, ILinkSource, IConve
     private async Task<IReadOnlyList<SongSearchObject>> SearchPlayableCandidatesForLlmAsync(string query, int limit, CancellationToken token)
     {
         var results = new List<SongSearchObject>(limit);
-        await GeneralSearch(results, query, token, offset: 0, limit: limit, albumMode: false);
+        var seenIds = new HashSet<string>(StringComparer.Ordinal);
+
+        // Prefer official YouTube Music studio tracks first, keeping room for regular YouTube video fallbacks
+        // (for uploads that only exist on regular YouTube, such as indie or label channels).
+        var ytmLimit = Math.Max(1, limit - 2);
+        try
+        {
+            await GeneralSearch(results, query, token, offset: 0, limit: ytmLimit, albumMode: false);
+            foreach (var item in results)
+            {
+                if (!string.IsNullOrWhiteSpace(item.Id))
+                    seenIds.Add(item.Id);
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            // Continue to regular YouTube video search if YouTube Music search fails transiently.
+        }
+
+        if (results.Count < limit)
+        {
+            var scanned = 0;
+            try
+            {
+                await foreach (var video in youtube.Search.GetVideosAsync(query, token))
+                {
+                    if (++scanned > 8 || results.Count >= limit)
+                        break;
+
+                    if (video.Duration is not { } duration || duration <= TimeSpan.Zero)
+                        continue;
+
+                    var id = video.Id.Value;
+                    if (string.IsNullOrWhiteSpace(id) || !seenIds.Add(id))
+                        continue;
+
+                    results.Add(new SongSearchObject
+                    {
+                        Source = SourceIds.YouTube,
+                        Id = id,
+                        Title = video.Title,
+                        Artists = video.Author.ChannelTitle,
+                        AlbumName = string.Empty,
+                        Duration = ((int)Math.Round(duration.TotalSeconds)).ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    });
+                }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch
+            {
+            }
+        }
+
         return results;
     }
 

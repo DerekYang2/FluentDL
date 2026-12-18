@@ -764,4 +764,285 @@ public class LlmTrackMatcherTests
             });
         }
     }
+
+    [TestMethod]
+    public void YoutubeHelpers_TitleMatchVersionGuardrailsAndVideoSelectionRejectFalsePositives()
+    {
+        Assert.IsTrue(YoutubeSource.IsYoutubeTitleMatch("Dreams (2004 Remaster)", "Dreams"));
+        Assert.IsTrue(YoutubeSource.IsYoutubeTitleMatch("사랑을 했다 (LOVE SCENARIO)", "LOVE SCENARIO"));
+        Assert.IsTrue(YoutubeSource.IsYoutubeTitleMatch("若梦", "若梦 (《与君歌》电视剧主题曲)"));
+        Assert.IsFalse(YoutubeSource.IsYoutubeTitleMatch("Chicago", "Go"));
+        Assert.IsFalse(YoutubeSource.IsYoutubeTitleMatch("Turn It Up", "10 Before 12"));
+
+        Assert.IsTrue(YoutubeSource.IsCompilationAlbumArtist("Various Artists"));
+        Assert.IsTrue(YoutubeSource.IsCompilationAlbumArtist("群星"));
+        Assert.IsFalse(YoutubeSource.IsCompilationAlbumArtist("Fleetwood Mac"));
+
+        Assert.IsTrue(YoutubeSource.IsYoutubeArtistMatch("IZ*ONE (아이즈원)", "IZ*ONE"));
+        Assert.IsTrue(YoutubeSource.IsYoutubeArtistMatch("摩登兄弟刘宇宁", "刘宇宁"));
+        Assert.IsTrue(YoutubeSource.IsYoutubeArtistMatch("AI", "AI"));
+        Assert.IsFalse(YoutubeSource.IsYoutubeArtistMatch("99", "Nonexistent Indie Band 999"));
+        Assert.IsFalse(YoutubeSource.IsYoutubeArtistMatch("AI", "The Chainsmokers"));
+
+        var loveScenario = new SongSearchObject
+        {
+            Source = "spotify",
+            Id = "sp-1",
+            Title = "LOVE SCENARIO",
+            Artists = "iKON",
+            AlbumName = "Return",
+            Duration = "209",
+        };
+        Assert.IsTrue(YoutubeSource.IsAcceptableYoutubeCandidate(loveScenario, "사랑을 했다 (LOVE SCENARIO)", "iKON", "Return", TimeSpan.FromSeconds(210)));
+        Assert.IsFalse(YoutubeSource.IsAcceptableYoutubeCandidate(loveScenario, "iKON - '사랑을 했다 (LOVE SCENARIO)' DANCE PRACTICE VIDEO", "iKON", "", TimeSpan.FromSeconds(210)));
+
+        var dreams = new SongSearchObject
+        {
+            Source = "spotify",
+            Id = "sp-2",
+            Title = "Dreams",
+            Artists = "Fleetwood Mac",
+            AlbumName = "Rumours",
+            Duration = "257",
+        };
+        Assert.IsTrue(YoutubeSource.IsAcceptableYoutubeCandidate(dreams, "Dreams (2004 Remaster)", "Fleetwood Mac", "Rumours", TimeSpan.FromSeconds(258)));
+        Assert.IsFalse(YoutubeSource.IsAcceptableYoutubeCandidate(dreams, "Dreams (Live 1982)", "Fleetwood Mac", "Mirage", TimeSpan.FromSeconds(258)));
+
+        var supine = new SongSearchObject
+        {
+            Source = "spotify",
+            Id = "sp-3",
+            Title = "Supine",
+            Artists = "Trap Nation",
+            AlbumName = "Revenge",
+            Duration = "235",
+        };
+        Assert.IsFalse(YoutubeSource.IsAcceptableYoutubeCandidate(supine, "Only on the left side crip chimpmunks version", "cripwalker200", "", TimeSpan.FromSeconds(235)));
+
+        // Video pass selection: must require BOTH artist AND title (rejects old Pass 2 channel-only, Pass 6 title-only, Pass 7 blind results[0])
+        static YoutubeExplode.Search.VideoSearchResult Video(string id, string title, string channel, int sec) =>
+            new(
+                new YoutubeExplode.Videos.VideoId(id),
+                title,
+                new YoutubeExplode.Common.Author(new YoutubeExplode.Channels.ChannelId("UC1234567890123456789012"), channel),
+                TimeSpan.FromSeconds(sec),
+                []);
+
+        var trapNationFalsePositives = new[]
+        {
+            Video("4wpN5XAPoTc", "Justin Bieber - What Do You Mean (Angelika Vee Cover) [Justin Caruso Remix]", "Trap Nation", 255),
+            Video("rpZzIc869_U", "Travis Porter - Upside Down", "MeVsYou14", 225),
+            Video("S6RWY8OYwbk", "Anikdote - Turn It Up", "NoCopyrightSounds", 249),
+        };
+        Assert.IsNull(YoutubeSource.SelectBestVideoResult(trapNationFalsePositives, "Ghost", ["trap nation"]));
+        Assert.IsNull(YoutubeSource.SelectBestVideoResult(trapNationFalsePositives, "Upside Down", ["trap nation"]));
+        Assert.IsNull(YoutubeSource.SelectBestVideoResult(trapNationFalsePositives, "10 Before 12", ["trap nation"]));
+
+        var genuineVideos = new[]
+        {
+            Video("other123456", "Unrelated Track", "Random Channel", 257),
+            Video("swJOIjjW69U", "Dreams (2004 Remaster)", "Fleetwood Mac", 258),
+        };
+        var picked = YoutubeSource.SelectBestVideoResult(genuineVideos, "Dreams", ["fleetwood mac"]);
+        Assert.IsNotNull(picked);
+        Assert.AreEqual("swJOIjjW69U", picked.Id.Value);
+    }
+
+    [TestMethod]
+    public void Guardrails_SameScriptLatinTitleFloorBlocksWeakModelHallucinationsWithoutBlockingCrossScript()
+    {
+        static SongSearchObject Track(string title, string artists, string duration = "220") => new()
+        {
+            Source = "spotify",
+            Id = "id",
+            Title = title,
+            Artists = artists,
+            AlbumName = "",
+            Duration = duration,
+        };
+
+        // Blocks all weak-model Latin hallucinations observed on allam-2-7b
+        Assert.IsFalse(LlmMatchGuardrails.IsAcceptableCandidate(Track("Sultan", "Trap Nation", "211"), Track("Pesin (Mastered)", "Limerick", "211"), out _));
+        Assert.IsFalse(LlmMatchGuardrails.IsAcceptableCandidate(Track("Inception", "Trap Nation", "233"), Track("Speech", "King Tut", "233"), out _));
+        Assert.IsFalse(LlmMatchGuardrails.IsAcceptableCandidate(Track("Cruel Summer", "strawberrychuu, JO YURI", "183"), Track("GLASSY", "JO YURI", "183"), out _));
+        Assert.IsFalse(LlmMatchGuardrails.IsAcceptableCandidate(Track("Supine", "Trap Nation", "235"), Track("Exercise Index - Supine Cable Side Laterals", "mountaindog1", "235"), out _));
+        Assert.IsFalse(LlmMatchGuardrails.IsAcceptableCandidate(Track("Dollar for Dollar - Special Version", "2many_opps", "185"), Track("Need A Dollar", "Zillionaire Doe", "183"), out _));
+        Assert.IsFalse(LlmMatchGuardrails.IsAcceptableCandidate(Track("Ghost", "Trap Nation", "255"), Track("FATE - GHOSTS", "Trap Nation", "255"), out _));
+
+        // Preserves genuine Latin matches, YouTube "Artist - Title" uploads, and cross-script CJK/Korean titles
+        Assert.IsTrue(LlmMatchGuardrails.IsAcceptableCandidate(Track("Dreams", "Fleetwood Mac", "257"), Track("Dreams (2004 Remaster)", "Fleetwood Mac", "258"), out _));
+        Assert.IsTrue(LlmMatchGuardrails.IsAcceptableCandidate(Track("Dreams", "Fleetwood Mac", "257"), Track("Fleetwood Mac - Dreams (Official Audio)", "Fleetwood Mac", "258"), out _));
+        Assert.IsTrue(LlmMatchGuardrails.IsAcceptableCandidate(Track("Don't Stop", "Fleetwood Mac", "191"), Track("Dont Stop", "Fleetwood Mac", "191"), out _));
+        Assert.IsTrue(LlmMatchGuardrails.IsAcceptableCandidate(Track("LOVE SCENARIO", "iKON", "209"), Track("사랑을 했다 (LOVE SCENARIO)", "iKON", "210"), out _));
+        Assert.IsTrue(LlmMatchGuardrails.IsAcceptableCandidate(Track("Like A Dream", "Zhou Shen", "244"), Track("若梦", "周深", "245"), out _));
+
+        // Google AI Studio non-chat models (Live API, Lyria, Genie, Nano Banana, Image, AQA, Robotics, Decision) are filtered out of Fetch models.
+        var filteredGoogle = LlmMatchGuardrails.FilterChatModels([
+            "models/gemini-3.5-flash-lite",
+            "models/gemma-4-31b-it",
+            "models/gemini-4-live",
+            "models/lyria-4",
+            "models/genie-4",
+            "models/gemini-nano-banana-3",
+            "models/gemini-3.1-flash-image",
+            "models/aqa",
+            "models/gemini-decision-2",
+            "models/gemini-robotics-er-2-preview",
+        ]);
+        CollectionAssert.AreEquivalent(
+            new[] { "models/gemini-3.5-flash-lite", "models/gemma-4-31b-it" },
+            filteredGoogle.ToArray());
+    }
+
+    [TestMethod]
+    public async Task Matcher_SameEndpointSecondModelFailoverDoesNotSharePrimaryCooldown()
+    {
+        var settings = await ConfiguredSettingsAsync(
+            endpoint: "https://api.groq.com/openai/v1",
+            apiKey: "gsk-test",
+            model: "qwen/qwen3.8-27b");
+        await settings.SaveSettingAsync(SettingKeys.LlmMatchFallbackEndpoint, "https://api.groq.com/openai/v1");
+        await settings.SaveSettingAsync(SettingKeys.LlmMatchFallbackModel, "openai/gpt-oss-20b");
+        await settings.SaveSettingAsync(SettingKeys.LlmMatchFallbackApiKey, "gsk-test");
+
+        var requestedModels = new List<string>();
+        var stage = 0;
+        var handler = new RoutingHandler(req =>
+        {
+            var body = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+            using var doc = JsonDocument.Parse(body);
+            var model = doc.RootElement.GetProperty("model").GetString()!;
+            requestedModels.Add(model);
+
+            if (model == "qwen/qwen3.8-27b")
+            {
+                var rl = new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+                {
+                    Content = new StringContent("""{"error":{"message":"Rate limit reached for model qwen/qwen3.8-27b"}}""", Encoding.UTF8, "application/json"),
+                };
+                rl.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(30));
+                return rl;
+            }
+
+            stage++;
+            var json = stage == 1
+                ? """{"choices":[{"message":{"content":"{\"queries\":[\"周深 若梦\"]}"}}]}"""
+                : """{"choices":[{"message":{"content":"{\"selected_id\":\"2468218445\",\"confidence\":\"high\"}"}}]}""";
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json"),
+            };
+        });
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var client = new HttpClient(handler);
+        using var matcher = new OpenAiCompatibleLlmTrackMatcher(settings, injectedHttpClient: client);
+
+        var source = Track("sp-1", "若梦 (《与君歌》电视剧主题曲)", "Zhou Shen", "若梦", "244");
+        var candidate = Track("2468218445", "若梦", "周深", "若梦", "244");
+
+        var matched = await matcher.MatchAsync(
+            source, SourceIds.Deezer, "Deezer",
+            (_, _, _) => Task.FromResult<IReadOnlyList<SongSearchObject>>([candidate]),
+            (_, _) => Task.FromResult<SongSearchObject?>(candidate),
+            cts.Token);
+
+        Assert.IsNotNull(matched);
+        Assert.AreEqual("2468218445", matched.Id);
+        // Call 1 hit primary (429 -> cooldown only on qwen), Call 2 immediately spilled to gpt-oss-20b,
+        // and Stage 2 (Call 3) routed directly to idle gpt-oss-20b without re-hitting cooling qwen.
+        CollectionAssert.AreEqual(
+            new[] { "qwen/qwen3.8-27b", "openai/gpt-oss-20b", "openai/gpt-oss-20b" },
+            requestedModels);
+    }
+
+    [TestMethod]
+    public async Task Matcher_OrderedModelListFailsOverAcrossPrimaryModelsThenToBackupModels()
+    {
+        CollectionAssert.AreEqual(
+            new[] { "qwen/qwen3.8-27b", "openai/gpt-oss-20b", "openai/gpt-oss-120b" },
+            LlmMatchGuardrails.ParseModelList(" qwen/qwen3.8-27b, openai/gpt-oss-20b , QWEN/QWEN3.8-27B ; openai/gpt-oss-120b ").ToArray());
+
+        var settings = await ConfiguredSettingsAsync(
+            endpoint: "https://api.groq.com/openai/v1",
+            apiKey: "gsk-test",
+            model: "qwen/qwen3.8-27b, openai/gpt-oss-20b");
+        await settings.SaveSettingAsync(SettingKeys.LlmMatchFallbackEndpoint, "https://generativelanguage.googleapis.com/v1beta/openai");
+        await settings.SaveSettingAsync(SettingKeys.LlmMatchFallbackModel, "models/gemini-3.5-flash-lite, models/gemini-3.1-flash-lite");
+        await settings.SaveSettingAsync(SettingKeys.LlmMatchFallbackApiKey, "AIza-test");
+
+        var seen = new List<string>();
+        var stage = 0;
+        var handler = new RoutingHandler(req =>
+        {
+            var body = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+            using var doc = JsonDocument.Parse(body);
+            var model = doc.RootElement.GetProperty("model").GetString()!;
+            seen.Add(model);
+
+            // Both Groq models rate-limited + first Gemini model rate-limited -> fourth model (3.1-flash-lite) succeeds!
+            if (model is "qwen/qwen3.8-27b" or "openai/gpt-oss-20b" or "models/gemini-3.5-flash-lite")
+            {
+                var rl = new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+                {
+                    Content = new StringContent("""{"error":{"message":"rate limit"}}""", Encoding.UTF8, "application/json"),
+                };
+                rl.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(30));
+                return rl;
+            }
+
+            stage++;
+            var json = stage == 1
+                ? """{"choices":[{"message":{"content":"{\"queries\":[\"周深 若梦\"]}"}}]}"""
+                : """{"choices":[{"message":{"content":"{\"selected_id\":\"2468218445\",\"confidence\":\"high\"}"}}]}""";
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json"),
+            };
+        });
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var client = new HttpClient(handler);
+        using var matcher = new OpenAiCompatibleLlmTrackMatcher(settings, injectedHttpClient: client);
+
+        var source = Track("sp-1", "若梦 (《与君歌》电视剧主题曲)", "Zhou Shen", "若梦", "244");
+        var candidate = Track("2468218445", "若梦", "周深", "若梦", "244");
+
+        var matched = await matcher.MatchAsync(
+            source, SourceIds.Deezer, "Deezer",
+            (_, _, _) => Task.FromResult<IReadOnlyList<SongSearchObject>>([candidate]),
+            (_, _) => Task.FromResult<SongSearchObject?>(candidate),
+            cts.Token);
+
+        Assert.IsNotNull(matched);
+        Assert.AreEqual("2468218445", matched.Id);
+        // Stage 1 walks qwen -> oss-20b -> 3.5-flash-lite -> 3.1-flash-lite; Stage 2 routes directly to idle 3.1-flash-lite.
+        CollectionAssert.AreEqual(
+            new[]
+            {
+                "qwen/qwen3.8-27b",
+                "openai/gpt-oss-20b",
+                "models/gemini-3.5-flash-lite",
+                "models/gemini-3.1-flash-lite",
+                "models/gemini-3.1-flash-lite",
+            },
+            seen);
+
+        // Multi-model TestConnectionAsync reports partial/full status cleanly
+        var testHandler = new RoutingHandler(req =>
+        {
+            var body = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+            using var doc = JsonDocument.Parse(body);
+            var model = doc.RootElement.GetProperty("model").GetString()!;
+            if (model == "missing-model")
+                return new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("""{"error":{"message":"not found"}}""", Encoding.UTF8, "application/json") };
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"choices":[{"message":{"content":"{\"ok\":true}"}}]}""", Encoding.UTF8, "application/json") };
+        });
+        using var testClient = new HttpClient(testHandler);
+        using var testMatcher = new OpenAiCompatibleLlmTrackMatcher(settings, injectedHttpClient: testClient);
+        var partial = await testMatcher.TestConnectionAsync(new LlmProviderConfig("groq", "gsk-test", "qwen/qwen3.8-27b, missing-model, openai/gpt-oss-20b"), CancellationToken.None);
+        Assert.IsTrue(partial.Succeeded);
+        StringAssert.Contains(partial.Message, "2/3 models ready");
+        StringAssert.Contains(partial.Message, "missing-model");
+    }
 }

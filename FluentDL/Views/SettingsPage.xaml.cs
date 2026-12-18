@@ -1,4 +1,5 @@
-﻿using CommunityToolkit.WinUI;
+﻿using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.WinUI;
 using CommunityToolkit.WinUI.Controls;
 using CommunityToolkit.WinUI.Helpers;
 using FluentDL.Contracts.Services;
@@ -21,6 +22,8 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Navigation;
 using Microsoft.Extensions.Logging;
 using QobuzApiSharp.Service;
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.Diagnostics;
 using System.Threading.Tasks;
 using Windows.Storage;
@@ -28,6 +31,25 @@ using Windows.Storage.AccessCache;
 using Windows.Storage.Pickers;
 
 namespace FluentDL.Views;
+
+public sealed partial class LlmModelListItem : ObservableObject
+{
+    public string ModelId { get; }
+
+    [ObservableProperty]
+    private string indexLabel = "1.";
+
+    [ObservableProperty]
+    private bool canMoveUp;
+
+    [ObservableProperty]
+    private bool canMoveDown;
+
+    public LlmModelListItem(string modelId)
+    {
+        ModelId = modelId;
+    }
+}
 
 // TODO: Set the URL for your privacy policy by updating SettingsPage_PrivacyTermsLink.NavigateUri in Resources.resw.
 public sealed partial class SettingsPage : Page
@@ -45,6 +67,8 @@ public sealed partial class SettingsPage : Page
     private CancellationTokenSource? _llmModelsCts;
     private LlmMatchTestResult? _lastPrimaryLlmTest;
     private LlmMatchTestResult? _lastBackupLlmTest;
+    private readonly ObservableCollection<LlmModelListItem> _primaryLlmModels = [];
+    private readonly ObservableCollection<LlmModelListItem> _backupLlmModels = [];
     public AppUpdateViewModel Updates { get; } = App.GetService<AppUpdateViewModel>();
 
     public SettingsViewModel ViewModel
@@ -294,25 +318,36 @@ public sealed partial class SettingsPage : Page
         _updatingLlmMatch = true;
         try
         {
+            _primaryLlmModels.CollectionChanged -= PrimaryLlmModels_CollectionChanged;
+            _backupLlmModels.CollectionChanged -= BackupLlmModels_CollectionChanged;
+            _primaryLlmModels.CollectionChanged += PrimaryLlmModels_CollectionChanged;
+            _backupLlmModels.CollectionChanged += BackupLlmModels_CollectionChanged;
+
+            LlmMatchModelList.ItemsSource = _primaryLlmModels;
+            LlmMatchFallbackModelList.ItemsSource = _backupLlmModels;
+
             LlmMatchProviderCombo.ItemsSource = LlmMatchGuardrails.ProviderPresets;
             LlmMatchFallbackProviderCombo.ItemsSource = LlmMatchGuardrails.ProviderPresets;
 
             LlmMatchEnabledToggle.IsOn = await localSettings.ReadSettingAsync<bool>(SettingsViewModel.LlmMatchEnabled);
             var primaryEndpoint = await localSettings.ReadSettingAsync<string?>(SettingsViewModel.LlmMatchEndpoint) ?? "";
+            var primaryModelRaw = await localSettings.ReadSettingAsync<string?>(SettingsViewModel.LlmMatchModel) ?? "";
             LlmMatchEndpointInput.Text = primaryEndpoint;
             LlmMatchProviderCombo.SelectedItem = LlmMatchGuardrails.MatchPresetForEndpoint(primaryEndpoint);
-            LlmMatchModelInput.Text = await localSettings.ReadSettingAsync<string?>(SettingsViewModel.LlmMatchModel) ?? "";
+            LoadModelList(_primaryLlmModels, primaryModelRaw, LlmMatchModelList);
+            LlmMatchModelInput.Text = "";
             LlmMatchApiKeyInput.Password = await localSettings.ReadSettingAsync<string?>(SettingsViewModel.LlmMatchApiKey) ?? "";
 
             var backupEndpoint = await localSettings.ReadSettingAsync<string?>(SettingsViewModel.LlmMatchFallbackEndpoint) ?? "";
-            var backupModel = await localSettings.ReadSettingAsync<string?>(SettingsViewModel.LlmMatchFallbackModel) ?? "";
+            var backupModelRaw = await localSettings.ReadSettingAsync<string?>(SettingsViewModel.LlmMatchFallbackModel) ?? "";
             var backupKey = await localSettings.ReadSettingAsync<string?>(SettingsViewModel.LlmMatchFallbackApiKey) ?? "";
             LlmMatchFallbackEndpointInput.Text = backupEndpoint;
             LlmMatchFallbackProviderCombo.SelectedItem = LlmMatchGuardrails.MatchPresetForEndpoint(backupEndpoint);
-            LlmMatchFallbackModelInput.Text = backupModel;
+            LoadModelList(_backupLlmModels, backupModelRaw, LlmMatchFallbackModelList);
+            LlmMatchFallbackModelInput.Text = "";
             LlmMatchFallbackApiKeyInput.Password = backupKey;
             LlmMatchBackupExpander.IsExpanded = !string.IsNullOrWhiteSpace(backupEndpoint)
-                || !string.IsNullOrWhiteSpace(backupModel)
+                || _backupLlmModels.Count > 0
                 || !string.IsNullOrWhiteSpace(backupKey);
 
             _lastPrimaryLlmTest = null;
@@ -326,15 +361,109 @@ public sealed partial class SettingsPage : Page
         }
     }
 
+    private void PrimaryLlmModels_CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        RefreshLlmModelListIndices(_primaryLlmModels, LlmMatchModelList);
+        if (!_updatingLlmMatch)
+        {
+            _lastPrimaryLlmTest = null;
+            UpdateLlmMatchStatusIndicator();
+        }
+    }
+
+    private void BackupLlmModels_CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        RefreshLlmModelListIndices(_backupLlmModels, LlmMatchFallbackModelList);
+        if (!_updatingLlmMatch)
+        {
+            _lastBackupLlmTest = null;
+            UpdateLlmMatchStatusIndicator();
+        }
+    }
+
+    private static void LoadModelList(ObservableCollection<LlmModelListItem> target, string rawModels, ListView listView)
+    {
+        target.Clear();
+        foreach (var model in LlmMatchGuardrails.ParseModelList(rawModels))
+            target.Add(new LlmModelListItem(model));
+        RefreshLlmModelListIndices(target, listView);
+    }
+
+    private static void RefreshLlmModelListIndices(ObservableCollection<LlmModelListItem> items, ListView listView)
+    {
+        for (var i = 0; i < items.Count; i++)
+        {
+            items[i].IndexLabel = $"{i + 1}.";
+            items[i].CanMoveUp = i > 0;
+            items[i].CanMoveDown = i + 1 < items.Count;
+        }
+        listView.Visibility = items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private bool AddModelsFromInput(ComboBox input, ObservableCollection<LlmModelListItem> target, ListView listView, bool isPrimary)
+    {
+        var raw = (input.Text ?? string.Empty).Trim();
+        if (raw.Length == 0 && input.SelectedItem is string selected)
+            raw = selected.Trim();
+
+        var parsed = LlmMatchGuardrails.ParseModelList(raw);
+        if (parsed.Count == 0)
+            return false;
+
+        var addedAny = false;
+        foreach (var model in parsed)
+        {
+            if (target.Any(existing => string.Equals(existing.ModelId, model, StringComparison.OrdinalIgnoreCase)))
+                continue;
+            target.Add(new LlmModelListItem(model));
+            addedAny = true;
+        }
+
+        _updatingLlmMatch = true;
+        try
+        {
+            input.SelectedItem = null;
+            input.Text = string.Empty;
+        }
+        finally
+        {
+            _updatingLlmMatch = false;
+        }
+
+        RefreshLlmModelListIndices(target, listView);
+        if (addedAny)
+        {
+            if (isPrimary) _lastPrimaryLlmTest = null;
+            else _lastBackupLlmTest = null;
+            UpdateLlmMatchStatusIndicator();
+        }
+        return addedAny;
+    }
+
+    private static string FormatProviderModels(ObservableCollection<LlmModelListItem> list, ComboBox pendingInput)
+    {
+        var models = list.Select(item => item.ModelId).ToList();
+        var pending = (pendingInput.Text ?? string.Empty).Trim();
+        if (pending.Length > 0)
+        {
+            foreach (var extra in LlmMatchGuardrails.ParseModelList(pending))
+            {
+                if (!models.Any(existing => string.Equals(existing, extra, StringComparison.OrdinalIgnoreCase)))
+                    models.Add(extra);
+            }
+        }
+        return LlmMatchGuardrails.FormatModelList(models);
+    }
+
     private LlmProviderConfig ReadPrimaryLlmInputs() => new(
         Endpoint: (LlmMatchEndpointInput.Text ?? string.Empty).Trim(),
         ApiKey: LlmMatchApiKeyInput.Password.Trim(),
-        Model: (LlmMatchModelInput.Text ?? string.Empty).Trim());
+        Model: FormatProviderModels(_primaryLlmModels, LlmMatchModelInput));
 
     private LlmProviderConfig ReadBackupLlmInputs() => new(
         Endpoint: (LlmMatchFallbackEndpointInput.Text ?? string.Empty).Trim(),
         ApiKey: LlmMatchFallbackApiKeyInput.Password.Trim(),
-        Model: (LlmMatchFallbackModelInput.Text ?? string.Empty).Trim());
+        Model: FormatProviderModels(_backupLlmModels, LlmMatchFallbackModelInput));
 
     private void UpdateLlmMatchStatusIndicator()
     {
@@ -346,6 +475,10 @@ public sealed partial class SettingsPage : Page
         var primaryGap = LlmMatchGuardrails.GetProviderConfigGap(primary);
         var backupGap = backup.HasAnyField ? LlmMatchGuardrails.GetProviderConfigGap(backup) : null;
 
+        var totalActiveModels = (primaryValid ? LlmMatchGuardrails.ParseModelList(primary.Model).Count : 0)
+            + (backupValid ? LlmMatchGuardrails.ParseModelList(backup.Model).Count : 0);
+        var countSuffix = totalActiveModels > 1 ? $" ({totalActiveModels} models)" : string.Empty;
+
         string DescribeProvider(string title, LlmProviderConfig cfg, bool valid, string? gap, LlmMatchTestResult? test)
         {
             if (!cfg.HasAnyField)
@@ -353,7 +486,12 @@ public sealed partial class SettingsPage : Page
             var preset = LlmMatchGuardrails.MatchPresetForEndpoint(cfg.Endpoint);
             var host = LlmMatchGuardrails.TryNormalizeEndpoint(cfg.Endpoint, out var uri, out _, out _) ? uri!.Host : cfg.Endpoint;
             var label = preset.Id == LlmMatchGuardrails.CustomPresetId ? host : preset.DisplayName;
-            var modelText = string.IsNullOrWhiteSpace(cfg.Model) ? "(no model)" : cfg.Model;
+            var models = LlmMatchGuardrails.ParseModelList(cfg.Model);
+            var modelText = models.Count == 0
+                ? "(no model)"
+                : models.Count == 1
+                    ? models[0]
+                    : $"{models.Count} models: {string.Join(" -> ", models)}";
             if (!valid)
                 return $"{title}: Incomplete ({gap})";
             if (test is not null)
@@ -385,7 +523,7 @@ public sealed partial class SettingsPage : Page
 
         if (_lastPrimaryLlmTest is { Succeeded: true } && (!backupValid || _lastBackupLlmTest is null or { Succeeded: true }))
         {
-            SetLlmStatusBadge("\uE73E", backupValid ? "Connected (2)" : "Connected", "SystemFillColorSuccessBrush");
+            SetLlmStatusBadge("\uE73E", $"Connected{countSuffix}", "SystemFillColorSuccessBrush");
             return;
         }
 
@@ -401,7 +539,78 @@ public sealed partial class SettingsPage : Page
             return;
         }
 
-        SetLlmStatusBadge("\uE946", backupValid ? "Ready (2)" : "Ready", "TextFillColorPrimaryBrush");
+        SetLlmStatusBadge("\uE946", $"Ready{countSuffix}", "TextFillColorPrimaryBrush");
+    }
+
+    private void LlmMatchAddModelButton_Click(object sender, RoutedEventArgs e) =>
+        AddModelsFromInput(LlmMatchModelInput, _primaryLlmModels, LlmMatchModelList, isPrimary: true);
+
+    private void LlmMatchFallbackAddModelButton_Click(object sender, RoutedEventArgs e) =>
+        AddModelsFromInput(LlmMatchFallbackModelInput, _backupLlmModels, LlmMatchFallbackModelList, isPrimary: false);
+
+    private void LlmMatchModelInput_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == Windows.System.VirtualKey.Enter)
+        {
+            AddModelsFromInput(LlmMatchModelInput, _primaryLlmModels, LlmMatchModelList, isPrimary: true);
+            e.Handled = true;
+        }
+    }
+
+    private void LlmMatchFallbackModelInput_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == Windows.System.VirtualKey.Enter)
+        {
+            AddModelsFromInput(LlmMatchFallbackModelInput, _backupLlmModels, LlmMatchFallbackModelList, isPrimary: false);
+            e.Handled = true;
+        }
+    }
+
+    private void LlmMatchModelInput_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updatingLlmMatch || LlmMatchModelInput.SelectedItem is not string)
+            return;
+        AddModelsFromInput(LlmMatchModelInput, _primaryLlmModels, LlmMatchModelList, isPrimary: true);
+    }
+
+    private void LlmMatchFallbackModelInput_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updatingLlmMatch || LlmMatchFallbackModelInput.SelectedItem is not string)
+            return;
+        AddModelsFromInput(LlmMatchFallbackModelInput, _backupLlmModels, LlmMatchFallbackModelList, isPrimary: false);
+    }
+
+    private void LlmModelMoveUpButton_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not LlmModelListItem item) return;
+        MoveLlmModelItem(item, delta: -1);
+    }
+
+    private void LlmModelMoveDownButton_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not LlmModelListItem item) return;
+        MoveLlmModelItem(item, delta: 1);
+    }
+
+    private void LlmModelRemoveButton_Click(object sender, RoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.Tag is not LlmModelListItem item) return;
+        if (!_primaryLlmModels.Remove(item))
+            _backupLlmModels.Remove(item);
+    }
+
+    private void MoveLlmModelItem(LlmModelListItem item, int delta)
+    {
+        var collection = _primaryLlmModels.Contains(item) ? _primaryLlmModels
+            : _backupLlmModels.Contains(item) ? _backupLlmModels
+            : null;
+        if (collection is null) return;
+
+        var oldIndex = collection.IndexOf(item);
+        var newIndex = oldIndex + delta;
+        if (oldIndex < 0 || newIndex < 0 || newIndex >= collection.Count) return;
+
+        collection.Move(oldIndex, newIndex);
     }
 
     private void SetLlmStatusBadge(string glyph, string label, string brushResourceKey)
@@ -509,6 +718,9 @@ public sealed partial class SettingsPage : Page
 
     private async void LlmMatchSaveButton_Click(object sender, RoutedEventArgs e)
     {
+        AddModelsFromInput(LlmMatchModelInput, _primaryLlmModels, LlmMatchModelList, isPrimary: true);
+        AddModelsFromInput(LlmMatchFallbackModelInput, _backupLlmModels, LlmMatchFallbackModelList, isPrimary: false);
+
         var primary = ReadPrimaryLlmInputs();
         var backup = ReadBackupLlmInputs();
         var enabled = LlmMatchEnabledToggle.IsOn;
@@ -580,16 +792,15 @@ public sealed partial class SettingsPage : Page
             {
                 if (result.Succeeded)
                 {
-                    modelCombo.ItemsSource = result.Models;
-                    if (!string.IsNullOrEmpty(config.Model))
+                    _updatingLlmMatch = true;
+                    try
                     {
-                        var exact = result.Models.FirstOrDefault(m => string.Equals(m, config.Model, StringComparison.OrdinalIgnoreCase));
-                        if (exact != null) modelCombo.SelectedItem = exact;
-                        else modelCombo.Text = config.Model;
+                        modelCombo.ItemsSource = result.Models;
+                        modelCombo.SelectedItem = null;
                     }
-                    else if (result.Models.Count > 0)
+                    finally
                     {
-                        modelCombo.SelectedItem = result.Models[0];
+                        _updatingLlmMatch = false;
                     }
                     modelCombo.IsDropDownOpen = true;
                 }
@@ -628,6 +839,8 @@ public sealed partial class SettingsPage : Page
             LlmMatchFallbackProviderCombo.SelectedItem = LlmMatchGuardrails.MatchPresetForEndpoint("");
             LlmMatchFallbackModelInput.ItemsSource = null;
             LlmMatchFallbackModelInput.Text = "";
+            _backupLlmModels.Clear();
+            RefreshLlmModelListIndices(_backupLlmModels, LlmMatchFallbackModelList);
             LlmMatchFallbackApiKeyInput.Password = "";
             _lastBackupLlmTest = null;
         }

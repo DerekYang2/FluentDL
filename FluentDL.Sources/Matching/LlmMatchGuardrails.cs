@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using FluentDL.Core.Helpers;
+using FluentDL.Core.Matching;
 using FluentDL.Models;
 
 namespace FluentDL.Services.Matching;
@@ -48,7 +49,7 @@ internal static class LlmMatchGuardrails
     private static readonly Regex WhitespaceRegex = new(@"\s+", RegexOptions.Compiled);
 
     private static readonly Regex NonChatModelRegex = new(
-        @"whisper|orpheus|\btts\b|text-to-speech|embed(?:ding)?|moderation|prompt-guard|safeguard|dall-e|imagen|rerank|\bocr\b|transcrib|speech",
+        @"whisper|orpheus|\btts\b|text-to-speech|embed(?:ding)?|moderation|prompt-guard|safeguard|dall-e|imagen|rerank|\bocr\b|transcrib|speech|\blyria\b|\bgenie\b|nano-banana|\baqa\b|computer-use|robotics|deep-research|antigravity|decision|\blive\b|\bimage\b|native-audio",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     private static readonly (string Name, Regex Pattern)[] AlwaysDisqualifyingCategories =
@@ -65,6 +66,11 @@ internal static class LlmMatchGuardrails
         ("cover version", new Regex(@"\bcover\s+(?:version|by)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled)),
         ("lofi", new Regex(@"\blo-?fi\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled)),
         ("pure instrumental", new Regex(@"纯音乐|純音樂", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled)),
+        ("dance practice", new Regex(@"\bdance\s+practice\b|\bchoreography\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled)),
+        ("reaction/tutorial", new Regex(@"\breaction\b|\btutorial\b|\bhow\s+to\s+play\b|\b(?:guitar|piano|drum|bass)\s+lesson\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled)),
+        ("chipmunk/pitched", new Regex(@"\bchipm?unks?\b|\bchimpm?unks?\b|\bpitch(?:ed)?\s+(?:up|down)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled)),
+        ("behind the scenes", new Regex(@"\bbehind\s+the\s+scenes?\b|\bmaking\s+(?:of|film)\b|\binterview\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled)),
+        ("mashup/medley", new Regex(@"\bmash[\s-]?up\b|\bmedley\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled)),
     ];
 
     // Match explicit live-recording qualifiers without falsely matching studio titles like "Live Forever" or "Live Through This".
@@ -119,9 +125,31 @@ internal static class LlmMatchGuardrails
         return ProviderPresets[^1]; // Custom
     }
 
+    private static readonly char[] ModelListSeparators = [',', ';', '\r', '\n'];
+
+    public static IReadOnlyList<string> ParseModelList(string? rawModels)
+    {
+        if (string.IsNullOrWhiteSpace(rawModels))
+            return [];
+
+        var list = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var part in rawModels.Split(ModelListSeparators, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var trimmed = part.Trim();
+            if (trimmed.Length > 0 && seen.Add(trimmed))
+                list.Add(trimmed);
+        }
+
+        return list;
+    }
+
+    public static string FormatModelList(IEnumerable<string> models) =>
+        string.Join(", ", ParseModelList(string.Join(",", models)));
+
     public static bool IsProviderConfigured(LlmProviderConfig? provider)
     {
-        if (provider is null || string.IsNullOrWhiteSpace(provider.Model))
+        if (provider is null || ParseModelList(provider.Model).Count == 0)
             return false;
 
         if (!TryNormalizeEndpoint(provider.Endpoint, out _, out var requiresApiKey, out _))
@@ -139,8 +167,8 @@ internal static class LlmMatchGuardrails
         if (!TryNormalizeEndpoint(endpoint, out _, out var requiresApiKey, out var endpointError))
             return endpointError ?? "Invalid endpoint URL.";
 
-        if (string.IsNullOrWhiteSpace(provider.Model))
-            return "Model is empty.";
+        if (ParseModelList(provider.Model).Count == 0)
+            return "At least one model is required.";
 
         if (requiresApiKey && string.IsNullOrWhiteSpace(provider.ApiKey))
             return "API key is required for remote HTTPS endpoints.";
@@ -584,7 +612,189 @@ internal static class LlmMatchGuardrails
             }
         }
 
+        if (!HasPlausibleSameScriptTitleOverlap(source, candidate, out rejectionReason))
+        {
+            return false;
+        }
+
         return true;
+    }
+
+    /// <summary>
+    /// Deterministic safety floor for weaker/smaller LLMs: when both source and candidate titles are
+    /// pure Latin script (never blocking cross-script CJK/Hangul/Kana/Cyrillic translations), reject
+    /// candidates whose title shares no plausible word overlap with the source track.
+    /// </summary>
+    internal static bool HasPlausibleSameScriptTitleOverlap(
+        SongSearchObject source,
+        SongSearchObject candidate,
+        out string? rejectionReason)
+    {
+        rejectionReason = null;
+
+        var sourceTitle = source.Title ?? string.Empty;
+        var candidateTitle = candidate.Title ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(sourceTitle) || string.IsNullOrWhiteSpace(candidateTitle))
+            return true;
+
+        // Only apply when BOTH titles are Latin-script so cross-script translations are never blocked.
+        if (!IsLatinScriptText(sourceTitle) || !IsLatinScriptText(candidateTitle))
+            return true;
+
+        var srcTokens = TokenizeLatinTitle(TitleNormalizer.MainTitle(sourceTitle));
+        if (srcTokens.Count == 0)
+            return true;
+
+        var hasArtistOverlap = HasAnyArtistTokenOverlap(source.Artists, candidate.Artists);
+        var candMainTokens = TokenizeLatinTitle(TitleNormalizer.MainTitle(candidateTitle));
+        if (candMainTokens.Count > 0 && TokensMeetTitleOverlap(srcTokens, candMainTokens, hasArtistOverlap))
+            return true;
+
+        // Handle YouTube "Artist - Title (Official Audio)" style video titles ONLY when the artist prefix
+        // before the dash actually overlaps the requested artist(s), preventing curator channels like
+        // Trap Nation from matching "FATE - GHOSTS" against "Ghost - Trap Nation".
+        var dashSplit = TrySplitArtistDashTitle(candidateTitle);
+        if (dashSplit is { } parts)
+        {
+            var leftMatchesSourceArtist = HasAnyArtistTokenOverlap(source.Artists, parts.Left);
+            if (leftMatchesSourceArtist)
+            {
+                var rightTokens = TokenizeLatinTitle(TitleNormalizer.MainTitle(parts.Right));
+                if (rightTokens.Count > 0 && TokensMeetTitleOverlap(srcTokens, rightTokens, hasArtistOverlap: true))
+                    return true;
+            }
+        }
+
+        rejectionReason = "unrelated Latin title";
+        return false;
+    }
+
+    private static bool TokensMeetTitleOverlap(
+        IReadOnlyList<string> srcTokens,
+        IReadOnlyList<string> candTokens,
+        bool hasArtistOverlap)
+    {
+        // Multiset 1-to-1 matching so repeated words ("Dollar for Dollar") do not double-count a single "Dollar".
+        var used = new bool[candTokens.Count];
+        var matched = 0;
+
+        foreach (var s in srcTokens)
+        {
+            for (var j = 0; j < candTokens.Count; j++)
+            {
+                if (used[j]) continue;
+                if (LatinTokensMatch(s, candTokens[j]))
+                {
+                    used[j] = true;
+                    matched++;
+                    break;
+                }
+            }
+        }
+
+        if (matched == 0)
+            return false;
+
+        var srcCoverage = (double)matched / srcTokens.Count;
+        var candCoverage = (double)matched / candTokens.Count;
+
+        if (srcCoverage >= 0.5 && candCoverage >= 0.4)
+            return true;
+
+        // When the artist also matches, allow one side to carry an extra subtitle ("Track: Extended Subtitle" vs "Track").
+        if (hasArtistOverlap && Math.Max(srcCoverage, candCoverage) >= 0.5 && Math.Min(srcCoverage, candCoverage) >= 0.25)
+            return true;
+
+        return false;
+    }
+
+    private static bool LatinTokensMatch(string a, string b)
+    {
+        if (string.Equals(a, b, StringComparison.Ordinal))
+            return true;
+
+        // Allow minor spelling/plural variation ("ghost" <-> "ghosts", "color" <-> "colour") on words >= 4 chars.
+        if (a.Length >= 4 && b.Length >= 4 && Math.Abs(a.Length - b.Length) <= 1)
+            return FluentDL.Core.Matching.FuzzyMatch.LevenshteinDistance(a, b) <= 1;
+
+        return false;
+    }
+
+    private static bool IsLatinScriptText(string text)
+    {
+        var sawLetter = false;
+        foreach (var ch in text)
+        {
+            if (!char.IsLetter(ch))
+                continue;
+
+            sawLetter = true;
+            // Basic Latin, Latin-1 Supplement, Latin Extended-A/B, Latin Extended Additional
+            if (ch > '\u024F' && !(ch >= '\u1E00' && ch <= '\u1EFF'))
+                return false;
+        }
+
+        return sawLetter;
+    }
+
+    private static List<string> TokenizeLatinTitle(string text)
+    {
+        var cleaned = FluentDL.Core.Matching.TextNormalization.RemoveAccentsAndSymbols(
+            text.Replace("'", string.Empty, StringComparison.Ordinal)
+                .Replace("\u2019", string.Empty, StringComparison.Ordinal)
+                .ToLowerInvariant());
+
+        var tokens = new List<string>();
+        var start = -1;
+        for (var i = 0; i <= cleaned.Length; i++)
+        {
+            var isAlnum = i < cleaned.Length && char.IsLetterOrDigit(cleaned[i]);
+            if (isAlnum)
+            {
+                if (start < 0) start = i;
+            }
+            else if (start >= 0)
+            {
+                var token = cleaned[start..i];
+                if (token.Length > 0)
+                    tokens.Add(token);
+                start = -1;
+            }
+        }
+
+        return tokens;
+    }
+
+    private static (string Left, string Right)? TrySplitArtistDashTitle(string title)
+    {
+        foreach (var sep in new[] { " - ", " — ", " – " })
+        {
+            var idx = title.IndexOf(sep, StringComparison.Ordinal);
+            if (idx > 0 && idx + sep.Length < title.Length)
+                return (title[..idx].Trim(), title[(idx + sep.Length)..].Trim());
+        }
+
+        return null;
+    }
+
+    private static bool HasAnyArtistTokenOverlap(string? sourceArtists, string? candidateArtists)
+    {
+        if (string.IsNullOrWhiteSpace(sourceArtists) || string.IsNullOrWhiteSpace(candidateArtists))
+            return false;
+
+        var src = TokenizeLatinTitle(sourceArtists);
+        var cand = TokenizeLatinTitle(candidateArtists);
+        if (src.Count == 0 || cand.Count == 0)
+            return false;
+
+        foreach (var s in src)
+        {
+            if (s.Length < 2) continue;
+            if (cand.Any(c => string.Equals(s, c, StringComparison.Ordinal)))
+                return true;
+        }
+
+        return false;
     }
 
     public static string ScrubSecret(string? text, string? secret)

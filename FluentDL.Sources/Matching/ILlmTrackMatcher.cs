@@ -50,6 +50,8 @@ internal sealed record LlmModelListResult(
 /// </summary>
 internal interface ILlmTrackMatcher
 {
+    Task<bool> IsEnabledAsync();
+
     Task<SongSearchObject?> MatchAsync(
         SongSearchObject sourceSong,
         string targetSourceId,

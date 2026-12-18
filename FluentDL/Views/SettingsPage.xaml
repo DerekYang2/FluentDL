@@ -20,6 +20,80 @@
             <Setter Property="FontSize" Value="16" />
             <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
+        <Style x:Key="LlmModelListItemContainerStyle" TargetType="ListViewItem">
+            <Setter Property="MinHeight" Value="34" />
+            <Setter Property="Padding" Value="6,2" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        </Style>
+        <DataTemplate x:Key="LlmModelListItemTemplate" x:DataType="views:LlmModelListItem">
+            <Grid ColumnSpacing="8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="22" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <FontIcon
+                    Grid.Column="0"
+                    VerticalAlignment="Center"
+                    FontSize="12"
+                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                    Glyph="&#xE76F;"
+                    ToolTipService.ToolTip="Drag to reorder" />
+                <TextBlock
+                    Grid.Column="1"
+                    HorizontalAlignment="Right"
+                    VerticalAlignment="Center"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{ThemeResource CaptionTextBlockStyle}"
+                    Text="{x:Bind IndexLabel, Mode=OneWay}" />
+                <TextBlock
+                    Grid.Column="2"
+                    VerticalAlignment="Center"
+                    Style="{ThemeResource BodyTextBlockStyle}"
+                    Text="{x:Bind ModelId, Mode=OneTime}"
+                    TextTrimming="CharacterEllipsis"
+                    ToolTipService.ToolTip="{x:Bind ModelId, Mode=OneTime}" />
+                <StackPanel
+                    Grid.Column="3"
+                    VerticalAlignment="Center"
+                    Orientation="Horizontal"
+                    Spacing="2">
+                    <Button
+                        Padding="6,4"
+                        AutomationProperties.Name="Move model up"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        Click="LlmModelMoveUpButton_Click"
+                        IsEnabled="{x:Bind CanMoveUp, Mode=OneWay}"
+                        Tag="{x:Bind}"
+                        ToolTipService.ToolTip="Move up">
+                        <FontIcon FontSize="11" Glyph="&#xE70E;" />
+                    </Button>
+                    <Button
+                        Padding="6,4"
+                        AutomationProperties.Name="Move model down"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        Click="LlmModelMoveDownButton_Click"
+                        IsEnabled="{x:Bind CanMoveDown, Mode=OneWay}"
+                        Tag="{x:Bind}"
+                        ToolTipService.ToolTip="Move down">
+                        <FontIcon FontSize="11" Glyph="&#xE70D;" />
+                    </Button>
+                    <Button
+                        Padding="6,4"
+                        AutomationProperties.Name="Remove model"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        Click="LlmModelRemoveButton_Click"
+                        Tag="{x:Bind}"
+                        ToolTipService.ToolTip="Remove">
+                        <FontIcon FontSize="11" Glyph="&#xE711;" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
         <DataTemplate x:Key="ProviderCapabilityTemplate" x:DataType="viewModels:ProviderCapability">
             <Grid ColumnSpacing="8" ToolTipService.ToolTip="{x:Bind Details, Mode=OneTime}" AutomationProperties.Name="{x:Bind Description, Mode=OneTime}">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="8" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
@@ -863,22 +937,55 @@
                                     TextChanged="LlmMatchEndpointInput_TextChanged" />
                             </local:SettingsCard>
                             <local:SettingsCard
-                                Description="Fetch live models from your endpoint or enter any supported model ID"
-                                Header="Model"
+                                Description="Models are tried top to bottom. Drag rows or use arrows to reorder fallback priority."
+                                Header="Models"
                                 HorizontalContentAlignment="Stretch">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <ComboBox
-                                        x:Name="LlmMatchModelInput"
-                                        Width="380"
-                                        AutomationProperties.AutomationId="LlmMatchModelInput"
-                                        AutomationProperties.Name="AI fallback model"
-                                        IsEditable="True"
-                                        PlaceholderText="Select or enter a model ID" />
-                                    <Button
-                                        x:Name="LlmMatchFetchModelsButton"
-                                        AutomationProperties.AutomationId="LlmMatchFetchModelsButton"
-                                        Click="LlmMatchFetchModelsButton_Click"
-                                        Content="Fetch models" />
+                                <StackPanel Width="500" Spacing="8">
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <ComboBox
+                                            x:Name="LlmMatchModelInput"
+                                            Grid.Column="0"
+                                            HorizontalAlignment="Stretch"
+                                            AutomationProperties.AutomationId="LlmMatchModelInput"
+                                            AutomationProperties.Name="AI fallback model to add"
+                                            IsEditable="True"
+                                            KeyDown="LlmMatchModelInput_KeyDown"
+                                            PlaceholderText="Select or type model ID"
+                                            SelectionChanged="LlmMatchModelInput_SelectionChanged" />
+                                        <Button
+                                            x:Name="LlmMatchAddModelButton"
+                                            Grid.Column="1"
+                                            AutomationProperties.AutomationId="LlmMatchAddModelButton"
+                                            Click="LlmMatchAddModelButton_Click"
+                                            Content="Add" />
+                                        <Button
+                                            x:Name="LlmMatchFetchModelsButton"
+                                            Grid.Column="2"
+                                            AutomationProperties.AutomationId="LlmMatchFetchModelsButton"
+                                            Click="LlmMatchFetchModelsButton_Click"
+                                            Content="Fetch models" />
+                                    </Grid>
+                                    <ListView
+                                        x:Name="LlmMatchModelList"
+                                        MaxHeight="200"
+                                        Padding="0,2"
+                                        AllowDrop="True"
+                                        AutomationProperties.AutomationId="LlmMatchModelList"
+                                        AutomationProperties.Name="Primary AI models in fallback order"
+                                        Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                                        BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                                        BorderThickness="1"
+                                        CanReorderItems="True"
+                                        CornerRadius="6"
+                                        ItemContainerStyle="{StaticResource LlmModelListItemContainerStyle}"
+                                        ItemTemplate="{StaticResource LlmModelListItemTemplate}"
+                                        SelectionMode="None"
+                                        Visibility="Collapsed" />
                                 </StackPanel>
                             </local:SettingsCard>
                             <local:SettingsCard
@@ -924,22 +1031,53 @@
                                             Header="Endpoint URL"
                                             PlaceholderText="https://generativelanguage.googleapis.com/v1beta/openai"
                                             TextChanged="LlmMatchFallbackEndpointInput_TextChanged" />
-                                        <StackPanel Spacing="4">
-                                            <TextBlock Text="Model" />
-                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <StackPanel Width="500" HorizontalAlignment="Left" Spacing="8">
+                                            <TextBlock Text="Models (tried in order)" />
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
                                                 <ComboBox
                                                     x:Name="LlmMatchFallbackModelInput"
-                                                    Width="380"
+                                                    Grid.Column="0"
+                                                    HorizontalAlignment="Stretch"
                                                     AutomationProperties.AutomationId="LlmMatchFallbackModelInput"
-                                                    AutomationProperties.Name="Backup AI model"
+                                                    AutomationProperties.Name="Backup AI model to add"
                                                     IsEditable="True"
-                                                    PlaceholderText="Select or enter a model ID" />
+                                                    KeyDown="LlmMatchFallbackModelInput_KeyDown"
+                                                    PlaceholderText="Select or type model ID"
+                                                    SelectionChanged="LlmMatchFallbackModelInput_SelectionChanged" />
+                                                <Button
+                                                    x:Name="LlmMatchFallbackAddModelButton"
+                                                    Grid.Column="1"
+                                                    AutomationProperties.AutomationId="LlmMatchFallbackAddModelButton"
+                                                    Click="LlmMatchFallbackAddModelButton_Click"
+                                                    Content="Add" />
                                                 <Button
                                                     x:Name="LlmMatchFallbackFetchModelsButton"
+                                                    Grid.Column="2"
                                                     AutomationProperties.AutomationId="LlmMatchFallbackFetchModelsButton"
                                                     Click="LlmMatchFallbackFetchModelsButton_Click"
                                                     Content="Fetch models" />
-                                            </StackPanel>
+                                            </Grid>
+                                            <ListView
+                                                x:Name="LlmMatchFallbackModelList"
+                                                MaxHeight="200"
+                                                Padding="0,2"
+                                                AllowDrop="True"
+                                                AutomationProperties.AutomationId="LlmMatchFallbackModelList"
+                                                AutomationProperties.Name="Backup AI models in fallback order"
+                                                Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                                                BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                                                BorderThickness="1"
+                                                CanReorderItems="True"
+                                                CornerRadius="6"
+                                                ItemContainerStyle="{StaticResource LlmModelListItemContainerStyle}"
+                                                ItemTemplate="{StaticResource LlmModelListItemTemplate}"
+                                                SelectionMode="None"
+                                                Visibility="Collapsed" />
                                         </StackPanel>
                                         <helpers:CustomPasswordBox
                                             x:Name="LlmMatchFallbackApiKeyInput"

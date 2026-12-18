@@ -28,7 +28,7 @@ internal sealed class OpenAiCompatibleLlmTrackMatcher : ILlmTrackMatcher, IDispo
     private const int MaxConcurrentRequests = 2;
     private const int MaxRateLimitRetries = 2;
     private const int LowTokenRemainingThreshold = 1500;
-    private static readonly TimeSpan PerRequestTimeout = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan PerRequestTimeout = TimeSpan.FromSeconds(35);
     private static readonly TimeSpan ModelsRequestTimeout = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan ConfigFailureBackoff = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan MaxThrottleWait = TimeSpan.FromSeconds(20);
@@ -48,7 +48,7 @@ internal sealed class OpenAiCompatibleLlmTrackMatcher : ILlmTrackMatcher, IDispo
         Given the source track metadata, propose up to 3 short plain-text catalog search queries likely to find the exact same studio recording on the target service.
         Rules:
         - Use plain words only. Never use search operators like artist:"", track:"", album:"", or quotes.
-        - Consider native-script and romanized artist or title names (for example Zhou Shen <-> 周深, Della <-> 丁噹, Eason Chan <-> 陳奕迅, Korean or Japanese native titles).
+        - Consider native-script, Traditional/Simplified Chinese, and romanized artist or title names (for example Zhou Shen <-> 周深, Della <-> 丁噹, 孫楠 <-> 孙楠, Eason Chan <-> 陳奕迅/陈奕迅, Korean or Japanese native titles).
         - Consider stripping soundtrack/drama/movie subtitles, remaster/edition tags, or secondary featured artists.
         - Keep queries concise (typically artist + title, or native title alone when the artist script differs).
         Respond with valid JSON only: {"queries": ["query 1", "query 2"]}
@@ -58,10 +58,11 @@ internal sealed class OpenAiCompatibleLlmTrackMatcher : ILlmTrackMatcher, IDispo
         """
         You verify whether any real streamable track candidate from a music catalog is the exact same underlying recording as the source track.
         Rules:
-        - Accept a candidate ONLY when you are highly confident it is the same artist(s) and same studio recording (cross-script or stage-name artist equivalents such as Zhou Shen = 周深, stripped soundtrack subtitles, and regional or re-released masters of the same song are allowed).
-        - Reject covers, tributes, karaoke, backing tracks, piano/lofi/8-bit/music-box/orgel arrangements, or different artists.
+        - Accept a candidate ONLY when you are highly confident it is the same artist(s) and same studio recording (cross-script, Traditional/Simplified Chinese, or stage-name artist equivalents such as Zhou Shen = 周深 and 孫楠 = 孙楠, stripped soundtrack subtitles, and regional or re-released masters of the same song are allowed).
+        - Reject covers, tributes, karaoke, backing tracks, mashups, medleys, dance practice videos, reactions, tutorials, non-music videos, piano/lofi/8-bit/music-box/orgel arrangements, or different artists.
         - Reject live, concert, tour, remix, acoustic, instrumental, sped-up, or slowed versions unless the source track itself is that version.
-        - When multiple valid studio candidates match, prefer the release on the source track's album; otherwise prefer the artist's original studio album or single over a compilation, greatest hits, or Various Artists release, and match explicit_lyrics when possible.
+        - On YouTube or label/curator channels, if a video title is formatted as "Artist - Track", verify that the artist before the dash actually matches the source track's artist.
+        - When multiple valid studio candidates match, prefer the release on the source track's album; otherwise prefer an official studio album or single (with a real album name) over a compilation, greatest hits, Various Artists release, fan lyric upload, or empty-album video upload, and match explicit_lyrics when possible.
         - If none of the candidates is a high-confidence match, return selected_id as null.
         - selected_id MUST be an exact id string from the provided candidates array, or null.
         Respond with valid JSON only: {"selected_id": "<exact id or null>", "confidence": "high|medium|low", "reason": "<short reason>"}
@@ -72,7 +73,8 @@ internal sealed class OpenAiCompatibleLlmTrackMatcher : ILlmTrackMatcher, IDispo
         Uri EndpointUri,
         string Model,
         string ApiKey,
-        string Fingerprint);
+        string Fingerprint,
+        string EndpointAuthFingerprint);
 
     private readonly ILocalSettingsService settings;
     private readonly IHttpClientFactory? httpClientFactory;
@@ -83,6 +85,7 @@ internal sealed class OpenAiCompatibleLlmTrackMatcher : ILlmTrackMatcher, IDispo
     private readonly ConcurrentDictionary<string, DateTimeOffset> configFailureUntil = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, DateTimeOffset> endpointCooldownUntil = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, byte> modelsWithoutTemperature = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, byte> modelsWithoutReasoningEffort = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, byte> reportedWarningKeys = new(StringComparer.Ordinal);
 
     public OpenAiCompatibleLlmTrackMatcher(ILocalSettingsService settings, IHttpClientFactory httpClientFactory)
@@ -102,6 +105,12 @@ internal sealed class OpenAiCompatibleLlmTrackMatcher : ILlmTrackMatcher, IDispo
         this.injectedHttpClient = injectedHttpClient;
         this.timeProvider = timeProvider ?? TimeProvider.System;
         this.diagnosticWarning = diagnosticWarning;
+    }
+
+    public async Task<bool> IsEnabledAsync()
+    {
+        var config = await ReadSettingsAsync();
+        return config.Enabled && ResolveActiveProviders(config).Count > 0;
     }
 
     public async Task<SongSearchObject?> MatchAsync(
@@ -253,44 +262,99 @@ internal sealed class OpenAiCompatibleLlmTrackMatcher : ILlmTrackMatcher, IDispo
         if (!LlmMatchGuardrails.TryNormalizeEndpoint(config.Endpoint, out var endpointUri, out var requiresApiKey, out var endpointError))
             return new LlmMatchTestResult(false, endpointError ?? "Invalid endpoint URL.");
 
-        var model = config.Model?.Trim() ?? string.Empty;
-        if (model.Length == 0)
-            return new LlmMatchTestResult(false, "Model name is required.");
+        var models = LlmMatchGuardrails.ParseModelList(config.Model);
+        if (models.Count == 0)
+            return new LlmMatchTestResult(false, "At least one model name is required.");
 
         var apiKey = config.ApiKey?.Trim() ?? string.Empty;
         if (requiresApiKey && apiKey.Length == 0)
             return new LlmMatchTestResult(false, "API key is required for remote endpoints.");
 
-        var fingerprint = ComputeConfigFingerprint(endpointUri!, model, apiKey);
-        configFailureUntil.TryRemove(fingerprint, out _);
-        endpointCooldownUntil.TryRemove(endpointUri!.AbsoluteUri, out _);
+        var authFingerprint = ComputeConfigFingerprint(endpointUri!, string.Empty, apiKey);
+        configFailureUntil.TryRemove(authFingerprint, out _);
 
-        try
+        if (models.Count == 1)
         {
-            var (ok, content, errorMessage, _) = await SendChatCompletionWithStatusAsync(
-                endpointUri!,
-                model,
-                apiKey,
-                "Reply with valid JSON only: {\"ok\": true}",
-                "Ping",
-                failFastOnRateLimit: false,
-                token);
+            var singleModel = models[0];
+            configFailureUntil.TryRemove(ComputeConfigFingerprint(endpointUri!, singleModel, apiKey), out _);
+            endpointCooldownUntil.TryRemove(BuildModelKey(endpointUri!, singleModel), out _);
 
-            if (!ok)
-                return new LlmMatchTestResult(false, LlmMatchGuardrails.ScrubSecret(errorMessage ?? "Connection failed.", apiKey));
+            try
+            {
+                var (ok, content, errorMessage, _) = await SendChatCompletionWithStatusAsync(
+                    endpointUri!,
+                    singleModel,
+                    apiKey,
+                    "Reply with valid JSON only: {\"ok\": true}",
+                    "Ping",
+                    failFastOnRateLimit: false,
+                    token);
 
-            return string.IsNullOrWhiteSpace(content)
-                ? new LlmMatchTestResult(false, "Endpoint responded without message content.")
-                : new LlmMatchTestResult(true, $"Connected to {endpointUri!.Host} using model '{model}'.");
+                if (!ok)
+                    return new LlmMatchTestResult(false, LlmMatchGuardrails.ScrubSecret(errorMessage ?? "Connection failed.", apiKey));
+
+                return string.IsNullOrWhiteSpace(content)
+                    ? new LlmMatchTestResult(false, "Endpoint responded without message content.")
+                    : new LlmMatchTestResult(true, $"Connected to {endpointUri!.Host} using model '{singleModel}'.");
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                return new LlmMatchTestResult(false, "Connection test cancelled.");
+            }
+            catch (Exception ex)
+            {
+                return new LlmMatchTestResult(false, $"Connection failed: {LlmMatchGuardrails.ScrubSecret(ex.Message, apiKey)}");
+            }
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested)
+
+        var passed = new List<string>(models.Count);
+        var failed = new List<string>();
+        foreach (var model in models)
         {
-            return new LlmMatchTestResult(false, "Connection test cancelled.");
+            token.ThrowIfCancellationRequested();
+            configFailureUntil.TryRemove(ComputeConfigFingerprint(endpointUri!, model, apiKey), out _);
+            endpointCooldownUntil.TryRemove(BuildModelKey(endpointUri!, model), out _);
+
+            try
+            {
+                var (ok, content, errorMessage, statusCode) = await SendChatCompletionWithStatusAsync(
+                    endpointUri!,
+                    model,
+                    apiKey,
+                    "Reply with valid JSON only: {\"ok\": true}",
+                    "Ping",
+                    failFastOnRateLimit: false,
+                    token);
+
+                if (ok && !string.IsNullOrWhiteSpace(content))
+                {
+                    passed.Add(model);
+                    continue;
+                }
+
+                var safeErr = LlmMatchGuardrails.ScrubSecret(errorMessage ?? "Connection failed.", apiKey);
+                if (statusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                    return new LlmMatchTestResult(false, safeErr);
+
+                failed.Add($"{model} ({safeErr})");
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                return new LlmMatchTestResult(false, "Connection test cancelled.");
+            }
+            catch (Exception ex)
+            {
+                return new LlmMatchTestResult(false, $"Connection failed: {LlmMatchGuardrails.ScrubSecret(ex.Message, apiKey)}");
+            }
         }
-        catch (Exception ex)
-        {
-            return new LlmMatchTestResult(false, $"Connection failed: {LlmMatchGuardrails.ScrubSecret(ex.Message, apiKey)}");
-        }
+
+        if (passed.Count == models.Count)
+            return new LlmMatchTestResult(true, $"Connected to {endpointUri!.Host}: all {passed.Count} models ready ({string.Join(", ", passed)}).");
+
+        if (passed.Count > 0)
+            return new LlmMatchTestResult(true, $"Connected to {endpointUri!.Host}: {passed.Count}/{models.Count} models ready. Failed: {string.Join("; ", failed)}.");
+
+        return new LlmMatchTestResult(false, $"All {models.Count} models failed on {endpointUri!.Host}: {string.Join("; ", failed)}.");
     }
 
     public async Task<LlmModelListResult> ListModelsAsync(LlmProviderConfig config, CancellationToken token)
@@ -366,33 +430,38 @@ internal sealed class OpenAiCompatibleLlmTrackMatcher : ILlmTrackMatcher, IDispo
 
     private static List<ResolvedProvider> ResolveActiveProviders(LlmMatchSettings config)
     {
-        var list = new List<ResolvedProvider>(2);
-        if (TryResolveProvider("primary", config.Primary, out var primary))
-            list.Add(primary!);
-        if (config.Fallback is not null && TryResolveProvider("backup", config.Fallback, out var backup)
-            && !list.Any(existing => string.Equals(existing.Fingerprint, backup!.Fingerprint, StringComparison.Ordinal)))
-        {
-            list.Add(backup!);
-        }
+        var list = new List<ResolvedProvider>(4);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        AppendResolvedModels("primary", config.Primary, list, seen);
+        if (config.Fallback is not null)
+            AppendResolvedModels("backup", config.Fallback, list, seen);
         return list;
     }
 
-    private static bool TryResolveProvider(string role, LlmProviderConfig provider, out ResolvedProvider? resolved)
+    private static void AppendResolvedModels(
+        string role,
+        LlmProviderConfig provider,
+        List<ResolvedProvider> target,
+        HashSet<string> seenFingerprints)
     {
-        resolved = null;
-        if (string.IsNullOrWhiteSpace(provider.Model))
-            return false;
+        var models = LlmMatchGuardrails.ParseModelList(provider.Model);
+        if (models.Count == 0)
+            return;
 
         if (!LlmMatchGuardrails.TryNormalizeEndpoint(provider.Endpoint, out var endpointUri, out var requiresApiKey, out _))
-            return false;
+            return;
 
         var apiKey = provider.ApiKey?.Trim() ?? string.Empty;
         if (requiresApiKey && apiKey.Length == 0)
-            return false;
+            return;
 
-        var model = provider.Model.Trim();
-        resolved = new ResolvedProvider(role, endpointUri!, model, apiKey, ComputeConfigFingerprint(endpointUri!, model, apiKey));
-        return true;
+        var endpointAuthFingerprint = ComputeConfigFingerprint(endpointUri!, string.Empty, apiKey);
+        foreach (var model in models)
+        {
+            var fingerprint = ComputeConfigFingerprint(endpointUri!, model, apiKey);
+            if (seenFingerprints.Add(fingerprint))
+                target.Add(new ResolvedProvider(role, endpointUri!, model, apiKey, fingerprint, endpointAuthFingerprint));
+        }
     }
 
     private bool IsConfigBackedOff(string fingerprint)
@@ -407,15 +476,18 @@ internal sealed class OpenAiCompatibleLlmTrackMatcher : ILlmTrackMatcher, IDispo
         return false;
     }
 
-    private bool IsEndpointCoolingDown(string endpointKey)
+    private static string BuildModelKey(Uri endpointUri, string model) =>
+        $"{endpointUri.AbsoluteUri}\n{model}";
+
+    private bool IsEndpointCoolingDown(string modelKey)
     {
-        if (!endpointCooldownUntil.TryGetValue(endpointKey, out var until))
+        if (!endpointCooldownUntil.TryGetValue(modelKey, out var until))
             return false;
 
         if (timeProvider.GetUtcNow() < until)
             return true;
 
-        endpointCooldownUntil.TryRemove(new KeyValuePair<string, DateTimeOffset>(endpointKey, until));
+        endpointCooldownUntil.TryRemove(new KeyValuePair<string, DateTimeOffset>(modelKey, until));
         return false;
     }
 
@@ -429,10 +501,10 @@ internal sealed class OpenAiCompatibleLlmTrackMatcher : ILlmTrackMatcher, IDispo
         try
         {
             // Order providers that are not currently backed off or cooling down first, so a rate-limited primary
-            // seamlessly spills over to an idle backup provider without stalling.
+            // seamlessly spills over to an idle backup model or provider in priority order.
             var ordered = providers
-                .Where(p => !IsConfigBackedOff(p.Fingerprint))
-                .OrderBy(p => IsEndpointCoolingDown(p.EndpointUri.AbsoluteUri) ? 1 : 0)
+                .Where(p => !IsConfigBackedOff(p.Fingerprint) && !IsConfigBackedOff(p.EndpointAuthFingerprint))
+                .OrderBy(p => IsEndpointCoolingDown(BuildModelKey(p.EndpointUri, p.Model)) ? 1 : 0)
                 .ToList();
 
             if (ordered.Count == 0)
@@ -441,6 +513,9 @@ internal sealed class OpenAiCompatibleLlmTrackMatcher : ILlmTrackMatcher, IDispo
             for (var i = 0; i < ordered.Count; i++)
             {
                 var provider = ordered[i];
+                if (IsConfigBackedOff(provider.Fingerprint) || IsConfigBackedOff(provider.EndpointAuthFingerprint))
+                    continue;
+
                 var hasNextFallback = i + 1 < ordered.Count;
 
                 var (ok, content, errorMessage, statusCode) = await TrySingleProviderAsync(
@@ -488,14 +563,16 @@ internal sealed class OpenAiCompatibleLlmTrackMatcher : ILlmTrackMatcher, IDispo
 
             if (statusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.NotFound)
             {
-                configFailureUntil[provider.Fingerprint] = timeProvider.GetUtcNow() + ConfigFailureBackoff;
+                // Auth failures (401/403) affect every model sharing this endpoint+key; 404 affects only this model.
+                var backoffKey = statusCode == HttpStatusCode.NotFound ? provider.Fingerprint : provider.EndpointAuthFingerprint;
+                configFailureUntil[backoffKey] = timeProvider.GetUtcNow() + ConfigFailureBackoff;
                 var safeError = LlmMatchGuardrails.ScrubSecret(errorMessage, provider.ApiKey);
                 var hint = statusCode == HttpStatusCode.NotFound
                     ? " Run 'fluentdl-cli config models' or click Fetch models in Settings to check available model IDs."
                     : string.Empty;
                 var warning = $"AI fallback {provider.Role} provider error on {provider.EndpointUri.Host} ({(int)statusCode}): {safeError}{hint}";
                 Serilog.Log.Warning("{Warning}", warning);
-                EmitWarningOnce($"cfg:{provider.Fingerprint}:{(int)statusCode}", warning);
+                EmitWarningOnce($"cfg:{backoffKey}:{(int)statusCode}", warning);
                 return (false, null, safeError, statusCode);
             }
 
@@ -510,7 +587,10 @@ internal sealed class OpenAiCompatibleLlmTrackMatcher : ILlmTrackMatcher, IDispo
                 }
                 else
                 {
+                    var codeLabel = statusCode.HasValue ? $" ({(int)statusCode.Value})" : string.Empty;
+                    var warning = $"AI fallback {provider.Role} provider error on {provider.EndpointUri.Host}{codeLabel}: {safeError}";
                     Serilog.Log.Debug("LLM fallback {Role} request to {Host} did not succeed: {Error}", provider.Role, provider.EndpointUri.Host, safeError);
+                    EmitWarningOnce($"err:{provider.Fingerprint}:{codeLabel}", warning);
                 }
                 return (false, null, safeError, statusCode);
             }
@@ -520,6 +600,20 @@ internal sealed class OpenAiCompatibleLlmTrackMatcher : ILlmTrackMatcher, IDispo
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             throw;
+        }
+        catch (HttpRequestException ex)
+        {
+            var safeMsg = LlmMatchGuardrails.ScrubSecret(ex.Message, provider.ApiKey);
+            if (failFastOnRateLimit)
+            {
+                // When another provider is available for failover, back off an unreachable host (for example a stopped
+                // local Ollama server) across all of its models so subsequent tracks spill over immediately.
+                configFailureUntil[provider.EndpointAuthFingerprint] = timeProvider.GetUtcNow() + ConfigFailureBackoff;
+                EmitWarningOnce($"net:{provider.EndpointAuthFingerprint}", $"AI fallback {provider.Role} provider unreachable on {provider.EndpointUri.Host}: {safeMsg}");
+            }
+            Serilog.Log.Debug("LLM fallback {Role} request to {Host} failed (HttpRequestException): {Message}",
+                provider.Role, provider.EndpointUri.Host, safeMsg);
+            return (false, null, safeMsg, null);
         }
         catch (Exception ex)
         {
@@ -551,17 +645,19 @@ internal sealed class OpenAiCompatibleLlmTrackMatcher : ILlmTrackMatcher, IDispo
         var client = injectedHttpClient ?? httpClientFactory?.CreateClient(HttpClientName)
             ?? throw new InvalidOperationException("No HttpClient is configured for LLM fallback matching.");
 
-        var endpointKey = endpointUri.AbsoluteUri;
-        var modelKey = $"{endpointKey}\n{model}";
+        var modelKey = BuildModelKey(endpointUri, model);
         var includeTemperature = !modelsWithoutTemperature.ContainsKey(modelKey);
+        var includeReasoningEffort = !modelsWithoutReasoningEffort.ContainsKey(modelKey);
         var retriedWithoutTemperature = false;
+        var retriedWithoutReasoningEffort = false;
         var rateLimitRetries = 0;
+        var transientRetries = 0;
 
-        for (var attempt = 0; attempt < 4; attempt++)
+        for (var attempt = 0; attempt < 5; attempt++)
         {
             token.ThrowIfCancellationRequested();
 
-            if (!await WaitForEndpointCooldownAsync(endpointKey, failFastOnRateLimit, token))
+            if (!await WaitForEndpointCooldownAsync(modelKey, failFastOnRateLimit, token))
                 return (false, null, "Rate limit cooldown active.", HttpStatusCode.TooManyRequests);
 
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -574,26 +670,19 @@ internal sealed class OpenAiCompatibleLlmTrackMatcher : ILlmTrackMatcher, IDispo
             }
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
-            object payload = includeTemperature
-                ? new
+            var payload = new Dictionary<string, object>(4, StringComparer.Ordinal)
+            {
+                ["model"] = model,
+                ["messages"] = new[]
                 {
-                    model,
-                    temperature = 0,
-                    messages = new[]
-                    {
-                        new { role = "system", content = systemPrompt },
-                        new { role = "user", content = userPrompt },
-                    },
-                }
-                : new
-                {
-                    model,
-                    messages = new[]
-                    {
-                        new { role = "system", content = systemPrompt },
-                        new { role = "user", content = userPrompt },
-                    },
-                };
+                    new { role = "system", content = systemPrompt },
+                    new { role = "user", content = userPrompt },
+                },
+            };
+            if (includeTemperature)
+                payload["temperature"] = 0;
+            if (includeReasoningEffort)
+                payload["reasoning_effort"] = "low";
 
             request.Content = new StringContent(JsonSerializer.Serialize(payload, PromptJsonOptions), Encoding.UTF8, "application/json");
 
@@ -618,14 +707,30 @@ internal sealed class OpenAiCompatibleLlmTrackMatcher : ILlmTrackMatcher, IDispo
             }
 
             if (proactiveCooldown > TimeSpan.Zero)
-                AdvanceEndpointCooldown(endpointKey, proactiveCooldown);
+                AdvanceEndpointCooldown(modelKey, proactiveCooldown);
 
-            if (statusCode == HttpStatusCode.BadRequest && includeTemperature)
+            if (statusCode == HttpStatusCode.BadRequest && (includeReasoningEffort || includeTemperature))
             {
-                // Some reasoning models (for example o1/o3/gpt-5) reject temperature=0; retry once without it.
-                includeTemperature = false;
-                retriedWithoutTemperature = true;
-                continue;
+                var mentionsTemp = body.Contains("temperature", StringComparison.OrdinalIgnoreCase);
+                var mentionsReasoning = body.Contains("reasoning", StringComparison.OrdinalIgnoreCase);
+                if (includeTemperature && mentionsTemp && !mentionsReasoning)
+                {
+                    includeTemperature = false;
+                    retriedWithoutTemperature = true;
+                    continue;
+                }
+                if (includeReasoningEffort)
+                {
+                    includeReasoningEffort = false;
+                    retriedWithoutReasoningEffort = true;
+                    continue;
+                }
+                if (includeTemperature)
+                {
+                    includeTemperature = false;
+                    retriedWithoutTemperature = true;
+                    continue;
+                }
             }
 
             if (statusCode == HttpStatusCode.TooManyRequests)
@@ -633,7 +738,7 @@ internal sealed class OpenAiCompatibleLlmTrackMatcher : ILlmTrackMatcher, IDispo
                 var delay = explicitRetryAfter ?? TimeSpan.FromSeconds(2 * (rateLimitRetries + 1));
                 if (delay > DailyQuotaThreshold)
                 {
-                    AdvanceEndpointCooldown(endpointKey, DailyQuotaCooldown);
+                    AdvanceEndpointCooldown(modelKey, DailyQuotaCooldown);
                     var detail429 = TryExtractErrorMessage(body, apiKey);
                     var msg429 = string.IsNullOrWhiteSpace(detail429)
                         ? $"HTTP 429 Too Many Requests (retry after {(int)Math.Ceiling(delay.TotalSeconds)}s)"
@@ -641,10 +746,10 @@ internal sealed class OpenAiCompatibleLlmTrackMatcher : ILlmTrackMatcher, IDispo
                     return (false, null, msg429, statusCode);
                 }
 
-                // When a backup provider is available, record the cooldown on this endpoint and fail over immediately.
+                // When a backup provider is available, record the cooldown on this model and fail over immediately.
                 if (failFastOnRateLimit)
                 {
-                    AdvanceEndpointCooldown(endpointKey, delay <= MaxThrottleWait ? delay : MaxThrottleWait);
+                    AdvanceEndpointCooldown(modelKey, delay <= MaxThrottleWait ? delay : MaxThrottleWait);
                     var fastDetail = TryExtractErrorMessage(body, apiKey);
                     var fastMsg = string.IsNullOrWhiteSpace(fastDetail)
                         ? $"HTTP 429 Too Many Requests (retry after {(int)Math.Ceiling(delay.TotalSeconds)}s)"
@@ -655,17 +760,27 @@ internal sealed class OpenAiCompatibleLlmTrackMatcher : ILlmTrackMatcher, IDispo
                 if (delay <= MaxRetryAfterDelay && rateLimitRetries < MaxRateLimitRetries)
                 {
                     rateLimitRetries++;
-                    AdvanceEndpointCooldown(endpointKey, delay);
+                    AdvanceEndpointCooldown(modelKey, delay);
                     await Task.Delay(delay, timeProvider, token);
                     continue;
                 }
 
-                AdvanceEndpointCooldown(endpointKey, delay <= MaxThrottleWait ? delay : MaxThrottleWait);
+                AdvanceEndpointCooldown(modelKey, delay <= MaxThrottleWait ? delay : MaxThrottleWait);
                 var limitDetail = TryExtractErrorMessage(body, apiKey);
                 var limitMsg = string.IsNullOrWhiteSpace(limitDetail)
                     ? $"HTTP 429 Too Many Requests (retry after {(int)Math.Ceiling(delay.TotalSeconds)}s)"
                     : $"HTTP 429: {limitDetail}";
                 return (false, null, limitMsg, statusCode);
+            }
+
+            if (statusCode is HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout)
+            {
+                if (!failFastOnRateLimit && transientRetries < 1)
+                {
+                    transientRetries++;
+                    await Task.Delay(TimeSpan.FromMilliseconds(1500), timeProvider, token);
+                    continue;
+                }
             }
 
             if ((int)statusCode is < 200 or >= 300)
@@ -679,6 +794,8 @@ internal sealed class OpenAiCompatibleLlmTrackMatcher : ILlmTrackMatcher, IDispo
 
             if (retriedWithoutTemperature)
                 modelsWithoutTemperature[modelKey] = 0;
+            if (retriedWithoutReasoningEffort)
+                modelsWithoutReasoningEffort[modelKey] = 0;
 
             var content = ExtractAssistantContent(body);
             return string.IsNullOrWhiteSpace(content)
