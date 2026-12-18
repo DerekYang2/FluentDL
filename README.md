@@ -5,11 +5,8 @@
 
 <p align="center">
   <a href="https://github.com/derekyang2/fluentdl/releases/latest"><img src="https://img.shields.io/github/v/release/derekyang2/fluentdl?style=for-the-badge" height="60"></a>
-	<a href="https://apps.microsoft.com/detail/9mx44km97x7x?referrer=appbadge&cid=Github&mode=full" target="_blank"  rel="noopener noreferrer">
-		<sub>
-	  <img src="https://get.microsoft.com/images/en-us%20dark.svg" height="35" />
-		</sub>
-    </a>
+  <a href="https://github.com/DerekYang2/homebrew-tap" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Homebrew-derekyang2%2Ftap-FBB040?style=for-the-badge&logo=homebrew&logoColor=white" height="60"></a>
+  <a href="https://apps.microsoft.com/detail/9mx44km97x7x?referrer=appbadge&cid=Github&mode=full" target="_blank" rel="noopener noreferrer"><sub><img src="https://get.microsoft.com/images/en-us%20dark.svg" height="35" /></sub></a>
 </p>
 
 <p align="center">
@@ -91,7 +88,7 @@ See the [documentation](https://derekyang2.github.io/FluentDL/first-steps/) to l
   </tr>
 </table>
 
-#### Command line (Windows 11)
+#### Microsoft Store command line (Windows 11 built-in)
 
 Installation:
 ```powershell
@@ -118,9 +115,10 @@ To update, use **Settings > About > App updates** inside FluentDL, the Microsoft
 
 - **Homebrew (macOS and Linux):**
   ```bash
-  brew install DerekYang2/tap/fluentdl-cli
+  brew install derekyang2/tap/fluentdl-cli
   ```
-- **Direct archives (Windows, macOS, Linux):** Download a self-contained archive (with bundled audio-only FFmpeg) from [CLI Releases](https://github.com/DerekYang2/FluentDL/releases?q=cli-v&expanded=true).
+  Update later with `brew upgrade fluentdl-cli`.
+- **Windows and direct archives:** Download a self-contained archive (with bundled audio-only FFmpeg) from [CLI Releases](https://github.com/DerekYang2/FluentDL/releases?q=cli-v&expanded=true), or follow the [Windows Winget manifest instructions](https://derekyang2.github.io/FluentDL/cli/#windows-via-winget-from-the-release-manifest) while official Winget catalog review is pending.
 
 See the [CLI documentation](https://derekyang2.github.io/FluentDL/cli/) for initial setup and commands, [`FluentDL.Cli/README.md`](FluentDL.Cli/README.md) for quick examples, and [`FluentDL.Cli/SKILL.md`](FluentDL.Cli/SKILL.md) for AI agent usage.
 

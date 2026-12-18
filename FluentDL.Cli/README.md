@@ -8,8 +8,9 @@ See the [CLI documentation](https://derekyang2.github.io/FluentDL/cli/) for full
 
 - **Homebrew (macOS and Linux):**
   ```bash
-  brew install DerekYang2/tap/fluentdl-cli
+  brew install derekyang2/tap/fluentdl-cli
   ```
+  (Update later with `brew upgrade fluentdl-cli`.)
 - **Direct release archives (Windows, Linux, macOS):** Download a self-contained archive for your platform from [CLI Releases](https://github.com/DerekYang2/FluentDL/releases?q=cli-v&expanded=true).
 - **Build from source (.NET 10 SDK):**
   ```bash
@@ -46,7 +47,7 @@ fluentdl-cli match --title "Dreams" --artist "Fleetwood Mac" --isrc USWB11301111
 # Download by track, album, or playlist URL
 fluentdl-cli download "https://open.spotify.com/track/0ofHAoxe9vBkTCp2UQIavz" --out ~/Music
 fluentdl-cli download "https://open.spotify.com/album/1bt6q2SruMsBtcerNVtpZB" --out ~/Music
-fluentdl-cli download "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M" --out ~/Music
+fluentdl-cli download "https://open.spotify.com/playlist/37i9dQZF1DZ06evO00KN2M" --out ~/Music
 
 # Download by title or ISRC (with optional --artist, --album)
 fluentdl-cli download --title "Dreams" --artist "Fleetwood Mac" --out ~/Music
@@ -57,7 +58,7 @@ fluentdl-cli download --input tracks.json --out ~/Music
 
 # List owned playlists or export tracks from a playlist URL
 fluentdl-cli playlists list
-fluentdl-cli playlists tracks --url "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"
+fluentdl-cli playlists tracks --url "https://open.spotify.com/playlist/37i9dQZF1DZ06evO00KN2M"
 ```
 
 ## Scripting and host integration

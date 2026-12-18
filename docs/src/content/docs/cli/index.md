@@ -14,7 +14,7 @@ Use it to search and match tracks across Qobuz, TIDAL, Deezer, Spotify, and YouT
 ### Homebrew (macOS and Linux)
 
 ```bash
-brew install DerekYang2/tap/fluentdl-cli
+brew install derekyang2/tap/fluentdl-cli
 ```
 
 To upgrade or uninstall later:
@@ -24,9 +24,27 @@ brew upgrade fluentdl-cli
 brew uninstall fluentdl-cli
 ```
 
+Homebrew adds `fluentdl-cli` to `PATH` and avoids browser Gatekeeper quarantine on macOS. Homebrew does not run natively on Windows.
+
 :::note[Ubuntu on WSL2]
 Ubuntu on WSL2 does not include Homebrew by default. If you want to install via Homebrew in WSL2, install [Homebrew on Linux](https://docs.brew.sh/Homebrew-on-Linux) first, or use the Linux `.tar.gz` archive below without Homebrew.
 :::
+
+### Windows via Winget (from the release manifest)
+
+Official `microsoft/winget-pkgs` review is still pending. Until it merges, you can install `0.1.1` on Windows from the manifest bundled with the release. Enable local manifests once in an Administrator PowerShell:
+
+```powershell
+winget settings --enable LocalManifestFiles
+```
+
+Then install from a normal PowerShell window:
+
+```powershell
+$d = "$env:TEMP\fluentdl-cli-winget"; Invoke-WebRequest "https://github.com/DerekYang2/FluentDL/releases/download/cli-v0.1.1/fluentdl-cli-0.1.1-winget-manifest.zip" -OutFile "$d.zip"; Expand-Archive "$d.zip" $d -Force; winget install --manifest $d; Remove-Item -Recurse -Force $d, "$d.zip"
+```
+
+Winget adds `fluentdl-cli` directly to `PATH`.
 
 ### Direct release archives (Windows, macOS, and Linux)
 

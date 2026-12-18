@@ -329,6 +329,12 @@ jobs:
             echo ""
             echo "The archives are self-contained and bundle our minimal audio-only FFmpeg build for all six targets, so neither .NET nor FFmpeg needs to be installed separately. Install yt-dlp on PATH if you want YouTube streams."
             echo ""
+            echo "Install on macOS and Linux with Homebrew:"
+            echo '```bash'
+            echo "brew install derekyang2/tap/fluentdl-cli"
+            echo '```'
+            echo "(Update later with \`brew upgrade fluentdl-cli\`.)"
+            echo ""
             echo "Install on Windows from the attached Winget manifest (requires \`winget settings --enable LocalManifestFiles\` once in an Admin shell):"
             echo '```powershell'
             echo "\$d = \"\$env:TEMP\\fluentdl-cli-winget\"; Invoke-WebRequest \"https://github.com/$GH_REPO/releases/download/$TAG/fluentdl-cli-$VERSION-winget-manifest.zip\" -OutFile \"\$d.zip\"; Expand-Archive \"\$d.zip\" \$d -Force; winget install --manifest \$d; Remove-Item -Recurse -Force \$d, \"\$d.zip\""

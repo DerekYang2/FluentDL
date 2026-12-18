@@ -3,7 +3,7 @@ title: Commands
 description: Complete command reference for fluentdl-cli, including search, match, download, playlists, stream, and exit codes.
 ---
 
-Run `fluentdl-cli --help` at any time for the built-in usage summary. All commands emit structured JSON or JSONL on stdout and diagnostics on stderr.
+Run `fluentdl-cli --help` at any time for the built-in usage summary. All commands emit structured JSON or JSONL on stdout and diagnostics on stderr. Examples below use Fleetwood Mac's *Dreams* (`USWB11301111`), *Rumours*, and Spotify's official *This Is Fleetwood Mac* playlist.
 
 ## `search`
 
@@ -50,7 +50,7 @@ Download tracks, albums, or playlists by URL, metadata flags, `--input <file>`, 
 # Direct track, album, or playlist URLs (Spotify, TIDAL, Qobuz, Deezer, or YouTube)
 fluentdl-cli download "https://open.spotify.com/track/0ofHAoxe9vBkTCp2UQIavz" --out ~/Music
 fluentdl-cli download "https://open.spotify.com/album/1bt6q2SruMsBtcerNVtpZB" --out ~/Music
-fluentdl-cli download "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M" --out ~/Music
+fluentdl-cli download "https://open.spotify.com/playlist/37i9dQZF1DZ06evO00KN2M" --out ~/Music
 
 # Preview matches without writing files
 fluentdl-cli download "https://open.spotify.com/track/0ofHAoxe9vBkTCp2UQIavz" --dry-run
@@ -103,10 +103,10 @@ Fetch all tracks from a public or owned playlist by URL, by `--source` + `--id`,
 
 ```bash
 # Single JSON response
-fluentdl-cli playlists tracks --url "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"
+fluentdl-cli playlists tracks --url "https://open.spotify.com/playlist/37i9dQZF1DZ06evO00KN2M"
 
 # Stream JSONL status, playlist, track chunk, and done events
-fluentdl-cli playlists tracks --url "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M" --jsonl
+fluentdl-cli playlists tracks --url "https://open.spotify.com/playlist/37i9dQZF1DZ06evO00KN2M" --jsonl
 ```
 
 Supports Spotify (including `spotify:playlist:<id>` URIs), TIDAL, Qobuz, Deezer, and YouTube playlists.

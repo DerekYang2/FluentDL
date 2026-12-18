@@ -60,7 +60,7 @@ fluentdl-cli match --title "Dreams" --artist "Fleetwood Mac" --isrc USWB11301111
 fluentdl-cli playlists list --sources spotify,tidal,qobuz,deezer
 
 # Fetch all tracks from a public or owned playlist URL (JSON, or add --jsonl to stream)
-fluentdl-cli playlists tracks --url "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"
+fluentdl-cli playlists tracks --url "https://open.spotify.com/playlist/37i9dQZF1DZ06evO00KN2M"
 ```
 
 ## Downloading tracks, albums, and playlists
@@ -71,7 +71,7 @@ fluentdl-cli playlists tracks --url "https://open.spotify.com/playlist/37i9dQZF1
 # Direct URLs (Spotify, TIDAL, Qobuz, Deezer, or YouTube tracks, albums, or playlists)
 fluentdl-cli download "https://open.spotify.com/track/0ofHAoxe9vBkTCp2UQIavz" --out ~/Music
 fluentdl-cli download "https://open.spotify.com/album/1bt6q2SruMsBtcerNVtpZB" --out ~/Music
-fluentdl-cli download "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M" --out ~/Music
+fluentdl-cli download "https://open.spotify.com/playlist/37i9dQZF1DZ06evO00KN2M" --out ~/Music
 
 # By track metadata or ISRC (include --artist with --title for TIDAL/Deezer matching)
 fluentdl-cli download --title "Dreams" --artist "Fleetwood Mac" --out ~/Music
@@ -130,7 +130,7 @@ Do not blindly run `download <playlist-url>` when accuracy matters or when track
    Run `fluentdl-cli check-settings` and only pass configured sources (`sources.qobuz`, `sources.tidal`, `sources.deezer` = `true`) to `download --sources`. Searching and matching still work on public catalogs even when a source is not signed in.
 2. **Export the playlist and inspect `incomplete`:**
    ```bash
-   fluentdl-cli playlists tracks --url "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M" > playlist.json
+   fluentdl-cli playlists tracks --url "https://open.spotify.com/playlist/37i9dQZF1DZ06evO00KN2M" > playlist.json
    ```
    Check `incomplete`: if `true`, a page failed partway through, so inform the user that the track list is partial.
 3. **Run `match` across lossless sources directly from the exported JSON** (`match` accepts `{ "tracks": [...] }` on stdin):

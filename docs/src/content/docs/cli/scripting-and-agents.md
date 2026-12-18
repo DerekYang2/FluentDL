@@ -51,14 +51,34 @@ Use `--dry-run` first when testing uncertain metadata matches or new scripts.
 
 ## Using with AI coding agents (`SKILL.md`)
 
-The repository ships an agent skill file at [`FluentDL.Cli/SKILL.md`](https://github.com/DerekYang2/FluentDL/blob/master/FluentDL.Cli/SKILL.md) that teaches AI coding agents how to run `fluentdl-cli` reliably:
+The repository ships an agent skill file at [`FluentDL.Cli/SKILL.md`](https://github.com/DerekYang2/FluentDL/blob/master/FluentDL.Cli/SKILL.md) that teaches AI coding agents how to run `fluentdl-cli` reliably.
+
+### How to hook up an AI agent
+
+1. Install `fluentdl-cli` on `PATH` and sign in once yourself (`fluentdl-cli auth login tidal|spotify` or `fluentdl-cli config set <key> --stdin`). Never paste tokens or passwords into an agent prompt.
+2. Copy [`FluentDL.Cli/SKILL.md`](https://github.com/DerekYang2/FluentDL/blob/master/FluentDL.Cli/SKILL.md) into your agent's skills directory (for example `~/.config/opencode/skills/fluentdl-cli/SKILL.md` or `~/.claude/skills/fluentdl-cli/SKILL.md`), or reference it in your agent instructions.
+3. Ask the agent to verify setup with `fluentdl-cli check-settings` before running searches, matches, or downloads.
+
+`SKILL.md` guides agents through:
 
 - Checking `check-settings` and `auth status` first without reading `settings.json` or printing secrets.
 - Running a staged playlist conversion workflow: export with `playlists tracks`, pipe directly into `match --sources qobuz,tidal,deezer`, triage `exact` vs. `close`/`unverified` (checking `durationDeltaMs` and version mismatches) vs. `notFound`, rescue missing tracks with cleaned `search` queries or pinned `youtubeId` + `metadataUrl` YouTube fallbacks, and inspect every JSONL `done`/`error` line.
 - Choosing `--artist` alongside `--title`, `--dry-run` before writes, and `--stdin` for credentials.
 - Understanding the YouTube lossless gate, non-overwriting upgrades, OAuth caveats, and exit codes.
 
-Copy `FluentDL.Cli/SKILL.md` into your agent's skills directory (or point your agent at it) to enable `fluentdl-cli` workflows.
+### Pros of using an agent with `fluentdl-cli`
+
+- **Multi-step workflows from plain instructions:** An agent can export a playlist, compare matches across Qobuz, TIDAL, and Deezer, inspect `durationDeltaMs` and `matchKind`, and download only tracks that match your criteria.
+- **Better handling of tricky misses:** When a track misses by ISRC (such as cross-script artist names or remaster subtitles), an agent can inspect `search` candidates, pick the right release, and retry with a direct catalog URL or ID.
+- **Secret-safe inspection:** `check-settings`, `auth status`, and `config show` print booleans only, so an agent can diagnose missing logins without reading ARLs, tokens, or API keys.
+- **Composable batch automation:** Strict JSON and JSONL stdout pairs cleanly with local library scripts, CSVs, and playlist diffs without scraping text.
+
+### Cons and tradeoffs
+
+- **Less readable for direct human terminal use:** Output is strict JSON and JSONL, so manual runs often benefit from piping through `jq` (or using the FluentDL desktop app for browsing).
+- **Risk of unwanted downloads without guardrails:** An unchecked agent can fill disk space or download the wrong version on loose matches. Tell the agent to run `--dry-run` first or pass `--strict-isrc` for unattended runs.
+- **Service rate limits:** Automated loops over large playlists can hit Qobuz, TIDAL, Deezer, or Spotify rate limits faster than interactive browsing.
+- **Extra latency and model cost:** Routing simple one-off downloads through an agent takes more time and tokens than running `fluentdl-cli download <url>` directly.
 
 ## Host app integration
 
