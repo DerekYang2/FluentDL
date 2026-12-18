@@ -910,4 +910,483 @@ public class QueueConversionRollbackTests
                 (await LoadOrderedFromDatabaseAsync(connection)).Select(s => s.Title).ToArray());
         }
     }
+
+    [TestMethod]
+    public async Task ConversionHistoryAccumulatesDisjointRunsOrdersByLiveQueueAndSupersedesRetriesAndChains()
+    {
+        var q1 = Row(SourceIds.Qobuz, "qb-1", "Qobuz One", counter: 1);
+        var d1 = Row(SourceIds.Deezer, "dz-1", "Deezer One", counter: 2);
+        var q2 = Row(SourceIds.Qobuz, "qb-2", "Qobuz Fail", counter: 3);
+        var queue = new ObservableCollection<QueueObject> { q1, d1, q2 };
+        var keys = queue.Select(QueueTrackReplacement.KeyOf).ToHashSet();
+        using var gate = new SemaphoreSlim(1, 1);
+        await using var connection = await CreateDatabaseAsync(queue);
+        var history = new QueueConversionHistory();
+
+        // Run 1: Qobuz -> YouTube (q1 succeeds, q2 fails; d1 untouched).
+        history.BeginRun();
+        var yt1 = Row(SourceIds.YouTube, "yt-1", "YouTube One", counter: 1);
+        var rep1 = await QueueTrackReplacement.ReplaceAsync(queue, keys, q1, yt1, PersistBatchTo(connection), gate);
+        Assert.IsNotNull(rep1);
+        yt1.ConversionStatus = QueueConversionStatus.Success;
+        var entry1 = new ConversionResultEntry(StatusLevel.Success, q1, yt1, (0, 0), false, displacedRows: rep1.DisplacedRows);
+        history.Record(q1, entry1, liveRow: yt1);
+
+        q2.ConversionStatus = QueueConversionStatus.Error;
+        history.Record(q2, new ConversionResultEntry(StatusLevel.Error, q2, (2, 0)), liveRow: q2);
+
+        // Run 2: Deezer -> Spotify (d1 succeeds; Run 1's yt1 and q2 stay in history).
+        history.BeginRun();
+        var sp1 = Row(SourceIds.Spotify, "sp-1", "Spotify One", counter: 2);
+        var rep2 = await QueueTrackReplacement.ReplaceAsync(queue, keys, d1, sp1, PersistBatchTo(connection), gate);
+        Assert.IsNotNull(rep2);
+        sp1.ConversionStatus = QueueConversionStatus.Success;
+        var entry2 = new ConversionResultEntry(StatusLevel.Success, d1, sp1, (1, 0), false, displacedRows: rep2.DisplacedRows);
+        history.Record(d1, entry2, liveRow: sp1);
+
+        // Both runs appear together in exact live queue order.
+        var successes = history.GetOrdered(queue, StatusLevel.Success);
+        CollectionAssert.AreEqual(new[] { "YouTube One", "Spotify One" }, successes.Select(e => e.Item.Title).ToArray());
+        var errors = history.GetOrdered(queue, StatusLevel.Error);
+        CollectionAssert.AreEqual(new[] { "Qobuz Fail" }, errors.Select(e => e.Item.Title).ToArray());
+
+        // Run 3: Retry q2 -> Tidal (replaces Error) and chain yt1 -> Tidal (replaces Qobuz->YouTube with YouTube->Tidal).
+        history.BeginRun();
+        var td2 = Row(SourceIds.Tidal, "td-2", "Tidal Two", counter: 3);
+        var rep3 = await QueueTrackReplacement.ReplaceAsync(queue, keys, q2, td2, PersistBatchTo(connection), gate);
+        Assert.IsNotNull(rep3);
+        td2.ConversionStatus = QueueConversionStatus.Success;
+        var entry3 = new ConversionResultEntry(StatusLevel.Success, q2, td2, (2, 0), false, displacedRows: rep3.DisplacedRows);
+        history.Record(q2, entry3, liveRow: td2);
+
+        var td1 = Row(SourceIds.Tidal, "td-1", "Tidal One", counter: 1);
+        var rep4 = await QueueTrackReplacement.ReplaceAsync(queue, keys, yt1, td1, PersistBatchTo(connection), gate);
+        Assert.IsNotNull(rep4);
+        td1.ConversionStatus = QueueConversionStatus.Warning;
+        var entry4 = new ConversionResultEntry(StatusLevel.Warning, yt1, td1, (0, 0), false, displacedRows: rep4.DisplacedRows);
+        history.Record(yt1, entry4, liveRow: td1);
+
+        Assert.AreEqual(0, history.GetOrdered(queue, StatusLevel.Error).Count, "Retried failure must be replaced, not duplicated.");
+        CollectionAssert.AreEqual(new[] { "Spotify One", "Tidal Two" }, history.GetOrdered(queue, StatusLevel.Success).Select(e => e.Item.Title).ToArray());
+        CollectionAssert.AreEqual(new[] { "Tidal One" }, history.GetOrdered(queue, StatusLevel.Warning).Select(e => e.Item.Title).ToArray());
+
+        // Undo entry4 keeps it available for Redo until the next run starts, then BeginRun drops already-undone entries.
+        Assert.IsTrue((await ToggleAsync(queue, keys, entry4, history.Values, connection, gate)).Succeeded);
+        Assert.IsTrue(history.Contains(entry4));
+        history.BeginRun();
+        Assert.IsFalse(history.Contains(entry4), "Already-undone entry must drop when a new run begins.");
+        Assert.AreEqual(2, history.Values.Count);
+
+        // Removing badged rows from the queue drops their entries and empties history once no badged rows remain.
+        await QueueRestore.RemoveRowsAsync(queue, keys, new[] { sp1, td2 }, h => QueueItemPersistence.RemoveManyAsync(connection, h), gate);
+        history.OnRowsRemoved(new[] { sp1, td2 });
+        Assert.IsTrue(history.IsEmpty, "Removing all badged rows must empty conversion history even while unconverted rows remain.");
+        CollectionAssert.AreEqual(new[] { yt1 }, queue.ToArray());
+    }
+
+    [TestMethod]
+    public async Task ConversionHistoryHandlesCrossRunDisplacementAndAlbumDownloadSplit()
+    {
+        var t1 = Row(SourceIds.Tidal, "td-1", "Tidal Early", counter: 1);
+        var q1 = Row(SourceIds.Qobuz, "qb-1", "Qobuz Late", counter: 5);
+        var qAlb = new QueueObject(new AlbumSearchObject { Source = SourceIds.Qobuz, Id = "alb-1", Title = "Qobuz Album", TracksCount = 2, QueueCounter = 6 });
+        var queue = new ObservableCollection<QueueObject> { t1, q1, qAlb };
+        var keys = queue.Select(QueueTrackReplacement.KeyOf).ToHashSet();
+        using var gate = new SemaphoreSlim(1, 1);
+        await using var connection = await CreateDatabaseAsync(queue);
+        var history = new QueueConversionHistory();
+
+        // Run 1: q1 -> dz-shared (c=5) and qAlb -> dAlb (c=6).
+        history.BeginRun();
+        var dLate = Row(SourceIds.Deezer, "dz-shared", "Deezer Late", counter: 5);
+        var rep1 = await QueueTrackReplacement.ReplaceAsync(queue, keys, q1, dLate, PersistBatchTo(connection), gate);
+        Assert.IsNotNull(rep1);
+        var entry1 = new ConversionResultEntry(StatusLevel.Success, q1, dLate, (1, 0), false, displacedRows: rep1.DisplacedRows);
+        history.Record(q1, entry1, liveRow: dLate);
+
+        var dAlb = new QueueObject(new AlbumSearchObject { Source = SourceIds.Deezer, Id = "dz-alb", Title = "Deezer Album", TracksCount = 2, QueueCounter = 6 });
+        var repAlb = await QueueTrackReplacement.ReplaceAsync(queue, keys, qAlb, dAlb, PersistBatchTo(connection), gate);
+        Assert.IsNotNull(repAlb);
+        var entryAlb = new ConversionResultEntry(StatusLevel.Success, qAlb, dAlb, (2, 0), false, displacedRows: repAlb.DisplacedRows);
+        history.Record(qAlb, entryAlb, liveRow: dAlb);
+
+        // Run 2: t1 (c=1) -> dz-shared displaces Run 1's dLate (c=5), and dAlb splits into 2 downloaded tracks.
+        history.BeginRun();
+        var dEarly = Row(SourceIds.Deezer, "dz-shared", "Deezer Early", counter: 1);
+        var rep2 = await QueueTrackReplacement.ReplaceAsync(queue, keys, t1, dEarly, PersistBatchTo(connection), gate);
+        Assert.IsNotNull(rep2);
+        var entry2 = new ConversionResultEntry(StatusLevel.Success, t1, dEarly, (0, 0), false, displacedRows: rep2.DisplacedRows);
+        history.Record(t1, entry2, liveRow: dEarly);
+
+        var local1 = Row(SourceIds.Local, "C:\\music\\t1.flac", "Track 1", counter: 6);
+        var failed2 = Row(SourceIds.Deezer, "dz-trk2", "Track 2", counter: 7);
+        var accepted = await QueueAlbumExpansion.ApplyReplacementAsync(
+            queue, keys, dAlb, new[] { local1, failed2 },
+            (albumHash, pos, shift, rows) => QueueItemPersistence.ReplaceAlbumAsync(connection, albumHash, pos, shift, rows),
+            gate);
+        Assert.IsNotNull(accepted);
+        history.RecordAlbumDownload(dAlb, new (ConversionResultEntry, QueueObject?)[]
+        {
+            (new ConversionResultEntry(StatusLevel.Success, local1, (2, 0)), local1),
+            (new ConversionResultEntry(StatusLevel.Error, failed2, (2, 1)), failed2),
+        });
+
+        Assert.IsFalse(history.Contains(entryAlb), "Album conversion entry must be superseded when the album downloads into tracks.");
+        CollectionAssert.AreEqual(new[] { "Track 2" }, history.GetOrdered(queue, StatusLevel.Error).Select(e => e.Item.Title).ToArray());
+
+        // Cross-run displaced entry sorts next to the live target row by key rather than falling after later tracks.
+        var orderedBeforeUndo = history.GetOrdered(queue, StatusLevel.Success);
+        CollectionAssert.AreEqual(new[] { "Deezer Early", "Deezer Late", "Track 1" }, orderedBeforeUndo.Select(e => e.Item.Title).ToArray());
+
+        // Cross-run Undo: Undo entry2 hands off dz-shared back to Run 1's dLate; Undo entry1 restores q1.
+        Assert.IsTrue((await ToggleAsync(queue, keys, entry2, history.Values, connection, gate)).Succeeded);
+        CollectionAssert.AreEqual(new[] { t1, dLate, local1, failed2 }, queue.ToArray());
+        Assert.IsTrue((await ToggleAsync(queue, keys, entry1, history.Values, connection, gate)).Succeeded);
+        CollectionAssert.AreEqual(new[] { t1, q1, local1, failed2 }, queue.ToArray());
+
+        // Deleting local1 removes only local1 from history while keeping failed2.
+        await QueueRestore.RemoveRowsAsync(queue, keys, new[] { local1 }, h => QueueItemPersistence.RemoveManyAsync(connection, h), gate);
+        history.OnRowsRemoved(new[] { local1 });
+        CollectionAssert.AreEqual(new[] { "Track 2" }, history.GetOrdered(queue, StatusLevel.Error).Select(e => e.Item.Title).ToArray());
+        Assert.IsFalse(history.Values.Any(e => ReferenceEquals(e.Item, local1)));
+    }
+
+    [TestMethod]
+    public async Task DroppingRolledBackDisplacedEntryNeverResurrectsItsAfterRowAndPreservesPreExistingTrack()
+    {
+        // Queue: [T1 (c=1), Q1 (c=5), D1_pre (c=10), Other (c=20)].
+        var t1 = Row(SourceIds.Tidal, "td-1", "Tidal Early", counter: 1);
+        var q1 = Row(SourceIds.Qobuz, "qb-1", "Qobuz Late", counter: 5);
+        var d1Pre = Row(SourceIds.Deezer, "dz-1", "Pre-existing Deezer", counter: 10);
+        var other = Row(SourceIds.Qobuz, "qb-other", "Other Track", counter: 20);
+        var queue = new ObservableCollection<QueueObject> { t1, q1, d1Pre, other };
+        var keys = queue.Select(QueueTrackReplacement.KeyOf).ToHashSet();
+        using var gate = new SemaphoreSlim(1, 1);
+        await using var connection = await CreateDatabaseAsync(queue);
+        var history = new QueueConversionHistory();
+
+        // Run 1: Q1 -> D1_late (c=5), displacing D1_pre (c=10).
+        history.BeginRun();
+        var d1Late = Row(SourceIds.Deezer, "dz-1", "Deezer Late", counter: 5);
+        var rep1 = await QueueTrackReplacement.ReplaceAsync(queue, keys, q1, d1Late, PersistBatchTo(connection), gate);
+        Assert.IsNotNull(rep1);
+        var entry1 = new ConversionResultEntry(StatusLevel.Success, q1, d1Late, (1, 0), false, displacedRows: rep1.DisplacedRows);
+        history.Record(q1, entry1, liveRow: d1Late);
+
+        // Run 2: T1 -> D1_early (c=1), displacing D1_late (c=5).
+        history.BeginRun();
+        var d1Early = Row(SourceIds.Deezer, "dz-1", "Deezer Early", counter: 1);
+        var rep2 = await QueueTrackReplacement.ReplaceAsync(queue, keys, t1, d1Early, PersistBatchTo(connection), gate);
+        Assert.IsNotNull(rep2);
+        var entry2 = new ConversionResultEntry(StatusLevel.Success, t1, d1Early, (0, 0), false, displacedRows: rep2.DisplacedRows);
+        history.Record(t1, entry2, liveRow: d1Early);
+
+        // Undo entry1 (transfers D1_pre to entry2 and purges D1_late from entry2.ActiveDisplacedRows), then BeginRun drops entry1.
+        Assert.IsTrue((await ToggleAsync(queue, keys, entry1, history.Values, connection, gate)).Succeeded);
+        history.BeginRun();
+        Assert.IsFalse(history.Contains(entry1));
+
+        // Undo entry2 must restore T1 AND D1_pre (never resurrecting already-undone D1_late!).
+        Assert.IsTrue((await ToggleAsync(queue, keys, entry2, history.Values, connection, gate)).Succeeded);
+        CollectionAssert.AreEqual(new[] { t1, q1, d1Pre, other }, queue.ToArray());
+        CollectionAssert.AreEqual(
+            new[] { "Tidal Early", "Qobuz Late", "Pre-existing Deezer", "Other Track" },
+            (await LoadOrderedFromDatabaseAsync(connection)).Select(s => s.Title).ToArray());
+    }
+
+    [TestMethod]
+    public async Task DeletingOrChainingLiveTargetRemovesDisplacedAndPostHandoffSiblingsWithoutOrphans()
+    {
+        var t1 = Row(SourceIds.Tidal, "td-1", "Tidal 1", counter: 1);
+        var q1 = Row(SourceIds.Qobuz, "qb-1", "Qobuz 1", counter: 5);
+        var bystander = Row(SourceIds.Spotify, "sp-keep", "Bystander", counter: 10);
+        var queue = new ObservableCollection<QueueObject> { t1, q1, bystander };
+        var keys = queue.Select(QueueTrackReplacement.KeyOf).ToHashSet();
+        using var gate = new SemaphoreSlim(1, 1);
+        await using var connection = await CreateDatabaseAsync(queue);
+        var history = new QueueConversionHistory();
+
+        // Run 1: q1 -> d1Late (c=5); Run 2: t1 -> d1Early (c=1, displaces d1Late).
+        history.BeginRun();
+        var d1Late = Row(SourceIds.Deezer, "dz-1", "Deezer Late", counter: 5);
+        var rep1 = await QueueTrackReplacement.ReplaceAsync(queue, keys, q1, d1Late, PersistBatchTo(connection), gate);
+        var entry1 = new ConversionResultEntry(StatusLevel.Success, q1, d1Late, (1, 0), false, displacedRows: rep1!.DisplacedRows);
+        history.Record(q1, entry1, liveRow: d1Late);
+
+        history.BeginRun();
+        var d1Early = Row(SourceIds.Deezer, "dz-1", "Deezer Early", counter: 1);
+        var rep2 = await QueueTrackReplacement.ReplaceAsync(queue, keys, t1, d1Early, PersistBatchTo(connection), gate);
+        var entry2 = new ConversionResultEntry(StatusLevel.Success, t1, d1Early, (0, 0), false, displacedRows: rep2!.DisplacedRows);
+        history.Record(t1, entry2, liveRow: d1Early);
+
+        // Deleting d1Early must remove BOTH entry2 and displaced sibling entry1 so history empties cleanly.
+        await QueueRestore.RemoveRowsAsync(queue, keys, new[] { d1Early }, h => QueueItemPersistence.RemoveManyAsync(connection, h), gate);
+        history.OnRowsRemoved(new[] { d1Early });
+        Assert.IsTrue(history.IsEmpty, "Deleting the live target must not leave displaced sibling entries orphaned.");
+
+        // Chaining a live target with a displaced sibling AND a 3-way post-handoff sibling removes all siblings cleanly.
+        var r1 = Row(SourceIds.Qobuz, "qb-c1", "Q1", counter: 1);
+        var r2 = Row(SourceIds.Qobuz, "qb-c2", "Q2", counter: 2);
+        var r3 = Row(SourceIds.Qobuz, "qb-c3", "Q3", counter: 3);
+        var queue2 = new ObservableCollection<QueueObject> { r1, r2, r3 };
+        var keys2 = queue2.Select(QueueTrackReplacement.KeyOf).ToHashSet();
+        await using var conn2 = await CreateDatabaseAsync(queue2);
+        var history2 = new QueueConversionHistory();
+
+        var c1 = Row(SourceIds.Deezer, "dz-chain", "D1", counter: 1);
+        var p1 = await QueueTrackReplacement.ReplaceAsync(queue2, keys2, r1, c1, PersistBatchTo(conn2), gate);
+        var e1 = new ConversionResultEntry(StatusLevel.Success, r1, c1, (0, 0), false, displacedRows: p1!.DisplacedRows);
+        history2.Record(r1, e1, liveRow: c1);
+
+        var c2 = Row(SourceIds.Deezer, "dz-chain", "D2", counter: 2);
+        var p2 = await QueueTrackReplacement.ReplaceAsync(queue2, keys2, r2, c2, PersistBatchTo(conn2), gate);
+        var e2 = new ConversionResultEntry(StatusLevel.Success, r2, c2, (1, 0), true, initialRetainedRow: c1, displacedRows: p2!.DisplacedRows);
+        history2.Record(r2, e2, liveRow: null);
+
+        var c3 = Row(SourceIds.Deezer, "dz-chain", "D3", counter: 3);
+        var p3 = await QueueTrackReplacement.ReplaceAsync(queue2, keys2, r3, c3, PersistBatchTo(conn2), gate);
+        var e3 = new ConversionResultEntry(StatusLevel.Success, r3, c3, (2, 0), true, initialRetainedRow: c1, displacedRows: p3!.DisplacedRows);
+        history2.Record(r3, e3, liveRow: null);
+
+        // Undo e1 hands off dz-chain to c2 (e3 still has InitialRetainedRow == c1 != c2). Chaining c2 -> Spotify drops e2 AND e3.
+        Assert.IsTrue((await ToggleAsync(queue2, keys2, e1, history2.Values, conn2, gate)).Succeeded);
+        history2.BeginRun(queue2); // drops rolled-back e1
+        var spFinal = Row(SourceIds.Spotify, "sp-final", "Spotify Final", counter: 2);
+        var pChain = await QueueTrackReplacement.ReplaceAsync(queue2, keys2, c2, spFinal, PersistBatchTo(conn2), gate);
+        var eChain = new ConversionResultEntry(StatusLevel.Success, c2, spFinal, (1, 0), false, displacedRows: pChain!.DisplacedRows);
+        history2.Record(c2, eChain, liveRow: spFinal);
+        CollectionAssert.AreEqual(new[] { eChain }, history2.Values.ToArray(), "Chaining post-handoff target must drop all remaining siblings.");
+
+        // Fixture indexer overwrites existing order even when Item is a QueueObject.
+        history[(0, 0)] = new ConversionResultEntry(StatusLevel.Success, bystander, (0, 0));
+        history[(0, 0)] = new ConversionResultEntry(StatusLevel.Warning, bystander, (0, 0));
+        Assert.AreEqual(1, history.Values.Count);
+        Assert.AreEqual(StatusLevel.Warning, history.Values[0].Level);
+    }
+
+    [TestMethod]
+    public async Task RedoSucceedsAfterDonorThatTransferredDisplacedRowIsDroppedByBeginRun()
+    {
+        var orig1 = Row(SourceIds.Qobuz, "qb-1", "Original 1", counter: 1);
+        var orig2 = Row(SourceIds.Qobuz, "qb-2", "Original 2", counter: 2);
+        var preExistingB = Row(SourceIds.Spotify, "sp-target", "Pre-existing B", counter: 5);
+        var queue = new ObservableCollection<QueueObject> { orig1, orig2, preExistingB };
+        var keys = queue.Select(QueueTrackReplacement.KeyOf).ToHashSet();
+        using var gate = new SemaphoreSlim(1, 1);
+        await using var connection = await CreateDatabaseAsync(queue);
+        var history = new QueueConversionHistory();
+
+        var created1 = Row(SourceIds.Spotify, "sp-target", "Converted 1", counter: 1);
+        var rep1 = await QueueTrackReplacement.ReplaceAsync(queue, keys, orig1, created1, PersistBatchTo(connection), gate);
+        var entry1 = new ConversionResultEntry(StatusLevel.Success, orig1, created1, (0, 0), false, displacedRows: rep1!.DisplacedRows);
+        history.Record(orig1, entry1, liveRow: created1);
+
+        var created2 = Row(SourceIds.Spotify, "sp-target", "Converted 2", counter: 2);
+        var rep2 = await QueueTrackReplacement.ReplaceAsync(queue, keys, orig2, created2, PersistBatchTo(connection), gate);
+        var entry2 = new ConversionResultEntry(StatusLevel.Success, orig2, created2, (1, 0), true, initialRetainedRow: created1, displacedRows: rep2!.DisplacedRows);
+        history.Record(orig2, entry2, liveRow: null);
+
+        // Undo entry1 transfers preExistingB to entry2, then BeginRun drops rolled-back entry1.
+        Assert.IsTrue((await ToggleAsync(queue, keys, entry1, history.Values, connection, gate)).Succeeded);
+        history.BeginRun(queue);
+        Assert.IsFalse(history.Contains(entry1));
+
+        // Undo entry2 restores preExistingB; immediate Redo on entry2 must still recognize preExistingB as a known displaced row.
+        Assert.IsTrue((await ToggleAsync(queue, keys, entry2, history.Values, connection, gate)).Succeeded);
+        CollectionAssert.AreEqual(new[] { orig1, orig2, preExistingB }, queue.ToArray());
+
+        var redo = await ToggleAsync(queue, keys, entry2, history.Values, connection, gate);
+        Assert.IsTrue(redo.Succeeded, redo.ErrorMessage);
+        CollectionAssert.AreEqual(new[] { orig1, created2 }, queue.ToArray());
+    }
+
+    [TestMethod]
+    public async Task DisplacedAndSharedNonRollbackEntriesCleanUpOnDeleteChainFailedRetryAndRollback()
+    {
+        var sp1 = Row(SourceIds.Spotify, "sp-1", "Spotify 1", counter: 1);
+        var qbFail = Row(SourceIds.Qobuz, "qb-1", "Failed Qobuz", counter: 5);
+        var qAlb = new QueueObject(new AlbumSearchObject { Source = SourceIds.Qobuz, Id = "alb-1", Title = "Album", TracksCount = 1, QueueCounter = 6 });
+        var bystander = Row(SourceIds.Tidal, "td-keep", "Bystander", counter: 10);
+        var queue = new ObservableCollection<QueueObject> { sp1, qbFail, qAlb, bystander };
+        var keys = queue.Select(QueueTrackReplacement.KeyOf).ToHashSet();
+        using var gate = new SemaphoreSlim(1, 1);
+        await using var connection = await CreateDatabaseAsync(queue);
+        var history = new QueueConversionHistory();
+
+        // Run 1: qbFail records an Error (!CanRollback).
+        qbFail.ConversionStatus = QueueConversionStatus.Error;
+        history.Record(qbFail, new ConversionResultEntry(StatusLevel.Error, qbFail, (1, 0)), liveRow: qbFail);
+
+        // Run 2: sp1 converts to qb-1, displacing qbFail; album downloads and skips duplicate qb-1 tracking qbNew.
+        var qbNew = Row(SourceIds.Qobuz, "qb-1", "Converted Qobuz", counter: 1);
+        var rep = await QueueTrackReplacement.ReplaceAsync(queue, keys, sp1, qbNew, PersistBatchTo(connection), gate);
+        var entrySp = new ConversionResultEntry(StatusLevel.Success, sp1, qbNew, (0, 0), false, displacedRows: rep!.DisplacedRows);
+        history.Record(sp1, entrySp, liveRow: qbNew);
+
+        var skippedDup = Row(SourceIds.Qobuz, "qb-1", "Skipped Album Track", counter: 6);
+        var accepted = await QueueAlbumExpansion.ApplyReplacementAsync(
+            queue, keys, qAlb, new[] { skippedDup },
+            (albumHash, pos, shift, rows) => QueueItemPersistence.ReplaceAlbumAsync(connection, albumHash, pos, shift, rows),
+            gate);
+        Assert.IsNotNull(accepted);
+        Assert.AreEqual(0, accepted.Length);
+        history.RecordAlbumDownload(qAlb, new (ConversionResultEntry, QueueObject?)[]
+        {
+            (new ConversionResultEntry(StatusLevel.Error, skippedDup, (2, 0)), qbNew),
+        });
+
+        // Undo entrySp restores sp1 and qbFail (removing qbNew); OnRollbackToggled must prune skippedDup while keeping qbFail.
+        Assert.IsTrue((await ToggleAsync(queue, keys, entrySp, history.Values, connection, gate)).Succeeded);
+        Assert.IsTrue(history.OnRollbackToggled(queue), "Skipped album track tracking rolled-back qbNew must be pruned.");
+        Assert.IsFalse(history.Values.Any(e => ReferenceEquals(e.Item, skippedDup)));
+        Assert.IsTrue(history.Values.Any(e => ReferenceEquals(e.Item, qbFail)));
+
+        // Redo entrySp displaces qbFail again; failed retry on qbNew must supersede displaced qbFail (no ghost Error duplicate).
+        Assert.IsTrue((await ToggleAsync(queue, keys, entrySp, history.Values, connection, gate)).Succeeded);
+        qbNew.ConversionStatus = QueueConversionStatus.Error;
+        history.Record(qbNew, new ConversionResultEntry(StatusLevel.Error, qbNew, (0, 0)), liveRow: qbNew);
+        Assert.AreEqual(1, history.GetOrdered(queue, StatusLevel.Error).Count, "Failed retry on qbNew must supersede displaced qbFail.");
+        Assert.AreSame(qbNew, history.GetOrdered(queue, StatusLevel.Error)[0].Item);
+
+        // Chaining qbNew -> tdNew replaces Error(qbNew); then deleting tdNew empties history cleanly.
+        var tdNew = Row(SourceIds.Tidal, "td-new", "Chained Tidal", counter: 1);
+        var chainRep = await QueueTrackReplacement.ReplaceAsync(queue, keys, qbNew, tdNew, PersistBatchTo(connection), gate);
+        var entryChain = new ConversionResultEntry(StatusLevel.Success, qbNew, tdNew, (0, 0), false, displacedRows: chainRep!.DisplacedRows);
+        history.Record(qbNew, entryChain, liveRow: tdNew);
+        Assert.AreEqual(0, history.GetOrdered(queue, StatusLevel.Error).Count);
+        Assert.AreEqual(1, history.GetOrdered(queue, StatusLevel.Success).Count);
+
+        await QueueRestore.RemoveRowsAsync(queue, keys, new[] { tdNew }, h => QueueItemPersistence.RemoveManyAsync(connection, h), gate);
+        history.OnRowsRemoved(new[] { tdNew });
+        Assert.IsTrue(history.IsEmpty);
+    }
+
+    [TestMethod]
+    public async Task KnownDisplacedRowsPreserveRedoAcrossDirectRedoDisplacementPreExistingHandoffAndFailedRetry()
+    {
+        // Case 1: Direct displacement during Redo -> BeginRun drops rolled-back sibling -> Undo -> Redo succeeds.
+        {
+            var a = Row(SourceIds.Qobuz, "qb-a", "Track A", counter: 1);
+            var b = Row(SourceIds.Qobuz, "qb-b", "Track B", counter: 5);
+            var pre = Row(SourceIds.Deezer, "dz-1", "Pre-existing", counter: 10);
+            var queue = new ObservableCollection<QueueObject> { a, b, pre };
+            var keys = queue.Select(QueueTrackReplacement.KeyOf).ToHashSet();
+            using var gate = new SemaphoreSlim(1, 1);
+            await using var connection = await CreateDatabaseAsync(queue);
+            var history = new QueueConversionHistory();
+
+            var dB = Row(SourceIds.Deezer, "dz-1", "Deezer B", counter: 5);
+            var repB = await QueueTrackReplacement.ReplaceAsync(queue, keys, b, dB, PersistBatchTo(connection), gate);
+            var entryB = new ConversionResultEntry(StatusLevel.Success, b, dB, (1, 0), false, displacedRows: repB!.DisplacedRows);
+            history.Record(b, entryB, liveRow: dB);
+
+            var dA = Row(SourceIds.Deezer, "dz-1", "Deezer A", counter: 1);
+            var repA = await QueueTrackReplacement.ReplaceAsync(queue, keys, a, dA, PersistBatchTo(connection), gate);
+            var entryA = new ConversionResultEntry(StatusLevel.Success, a, dA, (0, 0), false, displacedRows: repA!.DisplacedRows);
+            history.Record(a, entryA, liveRow: dA);
+
+            Assert.IsTrue((await ToggleAsync(queue, keys, entryA, history.Values, connection, gate)).Succeeded); // hands off dB
+            Assert.IsTrue((await ToggleAsync(queue, keys, entryB, history.Values, connection, gate)).Succeeded); // hands off pre
+            Assert.IsTrue((await ToggleAsync(queue, keys, entryA, history.Values, connection, gate)).Succeeded); // Redo entryA directly displaces pre
+            history.BeginRun(queue); // drops rolled-back entryB
+            Assert.IsFalse(history.Contains(entryB));
+
+            Assert.IsTrue((await ToggleAsync(queue, keys, entryA, history.Values, connection, gate)).Succeeded); // Undo restores a and pre
+            var redoA = await ToggleAsync(queue, keys, entryA, history.Values, connection, gate);
+            Assert.IsTrue(redoA.Succeeded, redoA.ErrorMessage);
+        }
+
+        // Case 2: Handoff to pre-existing row with surviving merged sibling -> BeginRun drops donor -> Undo -> Redo succeeds.
+        {
+            var a = Row(SourceIds.Qobuz, "qb-a", "Track A", counter: 1);
+            var pre = Row(SourceIds.Deezer, "dz-1", "Pre-existing", counter: 2);
+            var b = Row(SourceIds.Qobuz, "qb-b", "Track B", counter: 5);
+            var queue = new ObservableCollection<QueueObject> { a, pre, b };
+            var keys = queue.Select(QueueTrackReplacement.KeyOf).ToHashSet();
+            using var gate = new SemaphoreSlim(1, 1);
+            await using var connection = await CreateDatabaseAsync(queue);
+            var history = new QueueConversionHistory();
+
+            var dA = Row(SourceIds.Deezer, "dz-1", "Deezer A", counter: 1);
+            var repA = await QueueTrackReplacement.ReplaceAsync(queue, keys, a, dA, PersistBatchTo(connection), gate);
+            var entryA = new ConversionResultEntry(StatusLevel.Success, a, dA, (0, 0), false, displacedRows: repA!.DisplacedRows);
+            history.Record(a, entryA, liveRow: dA);
+
+            var dB = Row(SourceIds.Deezer, "dz-1", "Deezer B", counter: 5);
+            var repB = await QueueTrackReplacement.ReplaceAsync(queue, keys, b, dB, PersistBatchTo(connection), gate);
+            var entryB = new ConversionResultEntry(StatusLevel.Success, b, dB, (2, 0), true, initialRetainedRow: dA, displacedRows: repB!.DisplacedRows);
+            history.Record(b, entryB, liveRow: null);
+
+            Assert.IsTrue((await ToggleAsync(queue, keys, entryA, history.Values, connection, gate)).Succeeded); // hands off pre (c=2 < c=5)
+            history.BeginRun(queue); // drops rolled-back entryA
+            Assert.IsTrue((await ToggleAsync(queue, keys, entryB, history.Values, connection, gate)).Succeeded); // Undo entryB inserts b
+            var redoB = await ToggleAsync(queue, keys, entryB, history.Values, connection, gate);
+            Assert.IsTrue(redoB.Succeeded, redoB.ErrorMessage);
+            // Undo entryB BEFORE Undo entryA (hands off pre to queue while entryB is already rolled back), then delete A -> Redo entryB must still succeed.
+            var a2 = Row(SourceIds.Qobuz, "qb-a2", "Track A2", counter: 1);
+            var pre2 = Row(SourceIds.Deezer, "dz-2", "Pre-existing 2", counter: 2);
+            var b2 = Row(SourceIds.Qobuz, "qb-b2", "Track B2", counter: 5);
+            var queue2 = new ObservableCollection<QueueObject> { a2, pre2, b2 };
+            var keys2 = queue2.Select(QueueTrackReplacement.KeyOf).ToHashSet();
+            await using var conn2 = await CreateDatabaseAsync(queue2);
+            var history2 = new QueueConversionHistory();
+
+            var dA2 = Row(SourceIds.Deezer, "dz-2", "Deezer A2", counter: 1);
+            var repA2 = await QueueTrackReplacement.ReplaceAsync(queue2, keys2, a2, dA2, PersistBatchTo(conn2), gate);
+            var entryA2 = new ConversionResultEntry(StatusLevel.Success, a2, dA2, (0, 0), false, displacedRows: repA2!.DisplacedRows);
+            history2.Record(a2, entryA2, liveRow: dA2);
+
+            var dB2 = Row(SourceIds.Deezer, "dz-2", "Deezer B2", counter: 5);
+            var repB2 = await QueueTrackReplacement.ReplaceAsync(queue2, keys2, b2, dB2, PersistBatchTo(conn2), gate);
+            var entryB2 = new ConversionResultEntry(StatusLevel.Success, b2, dB2, (2, 0), true, initialRetainedRow: dA2, displacedRows: repB2!.DisplacedRows);
+            history2.Record(b2, entryB2, liveRow: null);
+
+            Assert.IsTrue((await ToggleAsync(queue2, keys2, entryB2, history2.Values, conn2, gate)).Succeeded); // entryB2 rolled back first
+            Assert.IsTrue((await ToggleAsync(queue2, keys2, entryA2, history2.Values, conn2, gate)).Succeeded); // hands off pre2 while entryB2 is rolled back
+            await QueueRestore.RemoveRowsAsync(queue2, keys2, new[] { a2 }, h => QueueItemPersistence.RemoveManyAsync(conn2, h), gate);
+            history2.OnRowsRemoved(new[] { a2 }); // drops entryA2
+
+            var redoB2 = await ToggleAsync(queue2, keys2, entryB2, history2.Values, conn2, gate);
+            Assert.IsTrue(redoB2.Succeeded, redoB2.ErrorMessage); // merges into retained pre2
+            Assert.IsTrue((await ToggleAsync(queue2, keys2, entryB2, history2.Values, conn2, gate)).Succeeded);
+            var redoB2Again = await ToggleAsync(queue2, keys2, entryB2, history2.Values, conn2, gate);
+            Assert.IsTrue(redoB2Again.Succeeded, redoB2Again.ErrorMessage);
+        }
+
+        // Case 3: Failed retry on live owner keeps displaced sibling redoable, and skipped album download deduplicates prior non-rollback error.
+        {
+            var t1 = Row(SourceIds.Tidal, "td-1", "Tidal Early", counter: 1);
+            var q1 = Row(SourceIds.Qobuz, "qb-1", "Qobuz Late", counter: 5);
+            var qAlb = new QueueObject(new AlbumSearchObject { Source = SourceIds.Qobuz, Id = "alb-2", Title = "Album 2", TracksCount = 1, QueueCounter = 8 });
+            var queue = new ObservableCollection<QueueObject> { t1, q1, qAlb };
+            var keys = queue.Select(QueueTrackReplacement.KeyOf).ToHashSet();
+            using var gate = new SemaphoreSlim(1, 1);
+            await using var connection = await CreateDatabaseAsync(queue);
+            var history = new QueueConversionHistory();
+
+            var dLate = Row(SourceIds.Deezer, "dz-1", "Deezer Late", counter: 5);
+            var rep1 = await QueueTrackReplacement.ReplaceAsync(queue, keys, q1, dLate, PersistBatchTo(connection), gate);
+            var entry1 = new ConversionResultEntry(StatusLevel.Success, q1, dLate, (1, 0), false, displacedRows: rep1!.DisplacedRows);
+            history.Record(q1, entry1, liveRow: dLate);
+
+            var dEarly = Row(SourceIds.Deezer, "dz-1", "Deezer Early", counter: 1);
+            var rep2 = await QueueTrackReplacement.ReplaceAsync(queue, keys, t1, dEarly, PersistBatchTo(connection), gate);
+            var entry2 = new ConversionResultEntry(StatusLevel.Success, t1, dEarly, (0, 0), false, displacedRows: rep2!.DisplacedRows);
+            history.Record(t1, entry2, liveRow: dEarly);
+
+            // Failed conversion of dEarly removes entry2 and keeps entry1 aware of dEarly.
+            history.Record(dEarly, new ConversionResultEntry(StatusLevel.Error, dEarly, (0, 0)), liveRow: dEarly);
+            Assert.IsTrue((await ToggleAsync(queue, keys, entry1, history.Values, connection, gate)).Succeeded);
+            var redo1 = await ToggleAsync(queue, keys, entry1, history.Values, connection, gate);
+            Assert.IsTrue(redo1.Succeeded, redo1.ErrorMessage);
+
+            // Skipped duplicate album track tracking dEarly replaces prior Error(dEarly) without duplicating ErrorCount.
+            var skippedAlbTrack = Row(SourceIds.Deezer, "dz-1", "Skipped Track", counter: 8);
+            history.RecordAlbumDownload(qAlb, new (ConversionResultEntry, QueueObject?)[]
+            {
+                (new ConversionResultEntry(StatusLevel.Error, skippedAlbTrack, (2, 0)), dEarly),
+            });
+            Assert.AreEqual(1, history.GetOrdered(queue, StatusLevel.Error).Count);
+        }
+    }
 }

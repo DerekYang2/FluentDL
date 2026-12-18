@@ -41,8 +41,8 @@ public class ConversionSummaryRollbackUiTests
             {
                 Navigate(dev, "Queue");
                 var menuItem = OpenLastSummaryMenu(dev);
-                Assert.AreEqual("No recent summary", Text(menuItem));
-                Assert.IsFalse(menuItem.IsEnabled, "Last summary must be disabled before any run.");
+                Assert.AreEqual("No conversion summary", Text(menuItem));
+                Assert.IsFalse(menuItem.IsEnabled, "Conversion summary must be disabled before any run.");
                 CloseLastSummaryMenu(dev);
             });
 
@@ -120,7 +120,7 @@ public class ConversionSummaryRollbackUiTests
             {
                 // Reopen through the SplitButton dropdown and confirm restored state persists in memory.
                 var lastSummary = OpenLastSummaryMenu(dev);
-                Assert.AreEqual("Last summary", Text(lastSummary));
+                Assert.AreEqual("Conversion summary", Text(lastSummary));
                 Assert.IsTrue(lastSummary.IsEnabled);
                 Invoke(lastSummary);
                 Find(dev, "ConversionTabView", DefaultTimeout);
@@ -180,28 +180,43 @@ public class ConversionSummaryRollbackUiTests
                 Assert.AreEqual(SourceIds.Qobuz, saved[2].Source);
                 Assert.AreEqual(track4.QobuzId, saved[2].Id);
 
-                // Fresh session starts with No recent summary disabled.
+                // Fresh session starts with No conversion summary disabled.
                 var initial = OpenLastSummaryMenu(dev);
-                Assert.AreEqual("No recent summary", Text(initial));
+                Assert.AreEqual("No conversion summary", Text(initial));
                 Assert.IsFalse(initial.IsEnabled);
                 CloseLastSummaryMenu(dev);
 
-                // Run a quick conversion, confirm Last summary enables, then Clear Queue and confirm it resets.
+                // Run two disjoint conversions and confirm Conversion summary accumulates both runs, then Clear Queue resets it.
                 QueueConversionUiTests.Convert(dev, ["Qobuz"], "Deezer");
+                Find(dev, "SuccessTab").Patterns.SelectionItem.Pattern.Select();
+                WaitUntil(() => FindAll(dev, cf => cf.ByAutomationId("ConversionComparisonRow")).Length == 2,
+                    DefaultTimeout, "two comparison rows after first post-restart conversion");
                 CloseDialog(dev);
                 WaitUntil(() => TryFind(dev, cf => cf.ByAutomationId("ConversionTabView")) == null,
                     DefaultTimeout, "post-restart summary dialog to close");
 
+                var track2 = Fixtures.Tracks[2]; // Beyonce, Halo
+                AddLink(dev, SourceIds.Qobuz, $"https://open.qobuz.com/track/{track2.QobuzId}", album: false);
+                WaitSaved(3);
+                Navigate(dev, "Queue");
+                QueueConversionUiTests.Convert(dev, ["Qobuz"], "Deezer");
+                Find(dev, "SuccessTab").Patterns.SelectionItem.Pattern.Select();
+                WaitUntil(() => FindAll(dev, cf => cf.ByAutomationId("ConversionComparisonRow")).Length == 3,
+                    DefaultTimeout, "three cumulative comparison rows across both runs");
+                CloseDialog(dev);
+                WaitUntil(() => TryFind(dev, cf => cf.ByAutomationId("ConversionTabView")) == null,
+                    DefaultTimeout, "second run summary dialog to close");
+
                 var enabled = OpenLastSummaryMenu(dev);
-                Assert.AreEqual("Last summary", Text(enabled));
+                Assert.AreEqual("Conversion summary", Text(enabled));
                 Assert.IsTrue(enabled.IsEnabled);
                 CloseLastSummaryMenu(dev);
 
                 QueueConversionUiTests.ClearQueue(dev);
 
                 var cleared = OpenLastSummaryMenu(dev);
-                Assert.AreEqual("No recent summary", Text(cleared));
-                Assert.IsFalse(cleared.IsEnabled, "Clearing the queue must clear and disable Last summary.");
+                Assert.AreEqual("No conversion summary", Text(cleared));
+                Assert.IsFalse(cleared.IsEnabled, "Clearing the queue must clear and disable Conversion summary.");
                 CloseLastSummaryMenu(dev);
             });
         }
