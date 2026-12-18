@@ -45,7 +45,7 @@ export default defineConfig({
 						'cli/scripting-and-agents',
 					],
 				},
-				{ label: 'Guides', items: ['download-folders', 'replaygain'] },
+				{ label: 'Guides', items: ['download-folders', 'replaygain', 'ai-fallback-matching'] },
 				{ label: 'Help', items: ['troubleshooting', 'logging-and-diagnostics'] },
 				{ label: 'Development', items: ['development', 'packaging'] },
 			],

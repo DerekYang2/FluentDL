@@ -9,7 +9,7 @@ The **Queue** collects tracks and albums from [Search](/FluentDL/search/) and [L
 | --- | --- |
 | **List** | Toggles the compact table layout. |
 | **Filter** | Filters visible rows by text, source, or conversion status. |
-| **Convert** | Matches rows on another service. Use the dropdown arrow to reopen the last conversion summary. |
+| **Convert** | Matches rows on another service. Use the dropdown arrow to open **Conversion summary**. |
 | **Download** | Downloads rows to your download folder. |
 | **Clear** | Removes rows from the queue. |
 | **More actions (`...`)** | Opens **Upload playlist** and **Restore or export queue**. |
@@ -33,25 +33,28 @@ A common workflow for a Spotify playlist:
 1. **ISRC.** FluentDL looks up the track's ISRC (a recording identifier) on the target service first.
 2. **Through Spotify.** If a track has no ISRC (such as a local file or YouTube video), FluentDL searches Spotify by artist and title. If Spotify's top result is within 2 seconds of the track's duration, FluentDL uses that track's ISRC.
 3. **Metadata.** Otherwise, FluentDL compares titles, artists, and durations. Cyrillic names match their Latin spelling.
+4. **AI fallback (optional).** If deterministic matching still finds no match and you enabled [AI fallback matching](/FluentDL/ai-fallback-matching/), FluentDL proposes alternate queries (such as cross-script artist/title names) and verifies real catalog candidates with deterministic guardrails.
 
 ## Check the results
 
-After a conversion finishes, the **Conversion Summary** sorts results into tabs, and a colored dot on each row's cover art shows the same status:
+After a conversion or download finishes, the **Conversion Summary** sorts results into tabs, and a colored dot on each row's cover art shows the same status:
 
 | Color | Meaning |
 | --- | --- |
 | **Success** (green) | Exact match by ISRC or catalog ID. |
-| **Warning** (yellow) | Likely match via Spotify lookup or metadata comparison. Review these. |
+| **Warning** (yellow) | Likely match via Spotify lookup, metadata comparison, or AI fallback. Review these. |
 | **Error** (red) | No match found. |
 
 ![Side-by-side Conversion Summary converting Deezer tracks to TIDAL with per-row Undo buttons](../../assets/screenshots/queue-summary.png)
 
-### Side-by-side comparison and rollback
+### Cumulative summary, side-by-side comparison, and rollback
 
-Converted track rows appear **side by side** in the summary (**Original -> After**), stacking vertically in windows narrower than 640 px. Each converted row includes an **Undo / Redo** button so you can roll back individual mismatches to their original track without re-running the whole queue.
+Conversion Summary tracks results **cumulatively across runs in a session**, showing the latest conversion or download outcome for every currently badged row in live queue order:
 
-- Error rows and album download rows stay in the single-row layout.
-- To reopen the most recent summary after closing it, open the dropdown arrow next to **Convert** in the toolbar. The summary remains available until you clear the queue.
+- Retrying or chaining a row onto another service updates its summary entry instead of wiping earlier results. Rolled-back entries clear on the next run, and rows removed from the queue drop from the summary.
+- 1-to-1 track conversions and single-track downloads appear **side by side** (**Original -> After**), stacking vertically in windows narrower than 640 px, with a per-row **Undo / Redo** button so you can roll back individual mismatches without re-running the queue.
+- Error rows and split album download rows (one row per track) stay in the single-row layout without per-row Undo.
+- Open the dropdown arrow next to **Convert** and choose **Conversion summary** to reopen the session summary at any time until you clear the queue. Stopping a later run before any track finishes does not auto-open stale results from an earlier run.
 
 ## Filter the queue
 

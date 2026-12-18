@@ -114,7 +114,8 @@ Supports Spotify (including `spotify:playlist:<id>` URIs), TIDAL, Qobuz, Deezer,
 ## Other commands
 
 - **`stream`:** Resolves a stream URL or staged audio file from a JSON request on stdin and emits one compact JSON response line on stdout. Options: `--sources` (default `tidal,deezer,qobuz`, or `youtube` when `--prefer-ytdlp` is passed without `--sources`), `--quality`, `--allow-lossy`, `--prefer-ytdlp`, `--ytdlp <path>`, `--strict-isrc`, `--settings <path>`.
-- **`check-settings`:** Prints a JSON readiness summary (settings source, boolean source credentials, FFmpeg availability).
+- **`check-settings`:** Prints a JSON readiness summary (settings source, boolean source credentials, `llmMatching` status, FFmpeg availability).
+- **`config models [--fallback]`:** Queries the configured primary or backup AI fallback endpoint's `/models` list as JSON. See [AI fallback matching](/FluentDL/ai-fallback-matching/).
 - **`update-ytdlp`:** Locates `yt-dlp` (or uses `--ytdlp <path>`), runs `yt-dlp -U`, and emits a JSON report.
 - **`config` / `auth`:** See [Sign-in and configuration](/FluentDL/cli/configuration/).
 

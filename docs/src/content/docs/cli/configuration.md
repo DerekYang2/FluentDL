@@ -94,15 +94,24 @@ Every environment variable below overrides the loaded settings for a single run 
 | `file-wildcard` | - | No | Filename wildcard template |
 | `subfolders` | - | No | Create track/album subfolders (`true`/`false`) |
 | `replaygain` | - | No | Write ReplayGain 2.0 tags automatically (`true`/`false`) |
+| `llm-match-enabled` | `FLUENTDL_LLM_MATCH_ENABLED` | No | Enable optional AI fallback matching (`true`/`false`) |
+| `llm-match-endpoint` | `FLUENTDL_LLM_MATCH_ENDPOINT` | No | Primary OpenAI-compatible base URL or preset (`groq`, `gemini`, `openrouter`, `xai`, `openai`, `ollama`) |
+| `llm-match-model` | `FLUENTDL_LLM_MATCH_MODEL` | No | Primary model ID or comma-separated fallback list |
+| `llm-match-api-key` | `FLUENTDL_LLM_MATCH_API_KEY` | Yes | Primary provider API key (optional for localhost) |
+| `llm-match-fallback-endpoint` | `FLUENTDL_LLM_MATCH_FALLBACK_ENDPOINT` | No | Optional backup provider base URL or preset shorthand |
+| `llm-match-fallback-model` | `FLUENTDL_LLM_MATCH_FALLBACK_MODEL` | No | Optional backup model ID or comma-separated fallback list |
+| `llm-match-fallback-api-key` | `FLUENTDL_LLM_MATCH_FALLBACK_API_KEY` | Yes | Optional backup provider API key |
+
+Run `fluentdl-cli config models` (or `fluentdl-cli config models --fallback` for the backup provider) to query the configured endpoint's `/models` list as JSON. See [AI fallback matching](/FluentDL/ai-fallback-matching/) for full setup and guardrails.
 
 Additionally, `FLUENTDL_SETTINGS_PATH` selects the settings file path when `--settings` is not passed.
 
 ## Checking what is ready
 
-Run `check-settings` to see where settings loaded from, which sources have credentials ready, and whether FFmpeg was found:
+Run `check-settings` to see where settings loaded from, which sources have credentials ready, whether AI fallback matching is enabled, and whether FFmpeg was found:
 
 ```bash
 fluentdl-cli check-settings
 ```
 
-It prints compact JSON with boolean readiness flags (`sources.qobuz`, `sources.tidal`, `sources.deezer`, `sources.spotify`, `sources.spotifyUser`, `ffmpegAvailable`) and never exposes secrets.
+It prints compact JSON with boolean readiness flags (`sources.qobuz`, `sources.tidal`, `sources.deezer`, `sources.spotify`, `sources.spotifyUser`, `llmMatching`, `ffmpegAvailable`) and never exposes secrets.

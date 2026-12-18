@@ -16,7 +16,7 @@ fluentdl-cli check-settings
 fluentdl-cli auth status
 ```
 
-- `sources.qobuz`, `sources.tidal`, `sources.deezer`, `sources.spotify`, `sources.spotifyUser`, and `ffmpegAvailable` report what is ready.
+- `sources.qobuz`, `sources.tidal`, `sources.deezer`, `sources.spotify`, `sources.spotifyUser`, `llmMatching`, and `ffmpegAvailable` report what is ready.
 - Never print raw credentials or read `settings.json` directly into conversation output.
 
 ## Sign-in and configuration
@@ -40,7 +40,9 @@ fluentdl-cli config path
 ```
 
 Supported environment overrides (applied read-only for one run):
-`FLUENTDL_SETTINGS_PATH`, `FLUENTDL_DEEZER_ARL`, `FLUENTDL_QOBUZ_USER_ID`, `FLUENTDL_QOBUZ_AUTH_TOKEN`, `FLUENTDL_QOBUZ_APP_ID`, `FLUENTDL_QOBUZ_APP_SECRET`, `FLUENTDL_SPOTIFY_CLIENT_ID`, `FLUENTDL_SPOTIFY_CLIENT_SECRET`, `FLUENTDL_TIDAL_CLIENT_ID`, `FLUENTDL_TIDAL_CLIENT_SECRET`, `FLUENTDL_FFMPEG_PATH`, `FLUENTDL_YTDLP_PATH`, `FLUENTDL_DOWNLOAD_DIR`.
+`FLUENTDL_SETTINGS_PATH`, `FLUENTDL_DEEZER_ARL`, `FLUENTDL_QOBUZ_USER_ID`, `FLUENTDL_QOBUZ_AUTH_TOKEN`, `FLUENTDL_QOBUZ_APP_ID`, `FLUENTDL_QOBUZ_APP_SECRET`, `FLUENTDL_SPOTIFY_CLIENT_ID`, `FLUENTDL_SPOTIFY_CLIENT_SECRET`, `FLUENTDL_TIDAL_CLIENT_ID`, `FLUENTDL_TIDAL_CLIENT_SECRET`, `FLUENTDL_FFMPEG_PATH`, `FLUENTDL_YTDLP_PATH`, `FLUENTDL_DOWNLOAD_DIR`, `FLUENTDL_LLM_MATCH_ENABLED`, `FLUENTDL_LLM_MATCH_ENDPOINT`, `FLUENTDL_LLM_MATCH_MODEL`, `FLUENTDL_LLM_MATCH_API_KEY`, `FLUENTDL_LLM_MATCH_FALLBACK_ENDPOINT`, `FLUENTDL_LLM_MATCH_FALLBACK_MODEL`, `FLUENTDL_LLM_MATCH_FALLBACK_API_KEY`.
+
+Optional BYOK AI fallback matching (off by default, skipped under `--strict-isrc`, runs only on deterministic misses): configure `llm-match-endpoint` (accepts preset shorthands `groq`, `gemini`, `openrouter`, `xai`, `openai`, `ollama`, or any OpenAI-compatible URL), `llm-match-model` (single model or comma-separated fallback order), `llm-match-api-key --stdin`, optional `llm-match-fallback-*` backup keys, and `llm-match-enabled true`. Use `fluentdl-cli config models [--fallback]` to list chat models from `/models`.
 
 ## Search and match
 
