@@ -423,7 +423,7 @@ internal sealed class TidalSource : ISourceSession, IAccountLogin, ISearchSource
                     token);
                 if (llmMatch != null)
                 {
-                    return new MatchResult(llmMatch, MatchKind.Close);
+                    return new MatchResult(llmMatch, MatchKind.Close, UsedLlm: true);
                 }
             }
 

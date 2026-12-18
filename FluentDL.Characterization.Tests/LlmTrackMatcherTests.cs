@@ -611,17 +611,34 @@ public class LlmTrackMatcherTests
         // Strict ISRC mode must never call the LLM.
         var strictMiss = await deezer.FindEquivalentAsync(zhouSong, zhouSong.Isrc, CancellationToken.None, isrcOnly: true);
         Assert.AreEqual(MatchKind.NotFound, strictMiss.Kind);
+        Assert.IsFalse(strictMiss.UsedLlm);
         Assert.AreEqual(0, llmHandler.RequestCount);
 
         // Non-strict mode falls back to LLM after deterministic miss, ignores unreadable preview tracks, and hydrates via GetReadableTrackAsync.
         var match = await deezer.FindEquivalentAsync(zhouSong, zhouSong.Isrc, CancellationToken.None, isrcOnly: false);
         Assert.AreEqual(MatchKind.Close, match.Kind);
+        Assert.IsTrue(match.UsedLlm);
         Assert.IsNotNull(match.Track);
         Assert.AreEqual("2468218445", match.Track.Id);
         Assert.AreEqual("周深", match.Track.Artists);
         Assert.AreEqual("HKG732288170", match.Track.Isrc);
         Assert.AreEqual(2, llmHandler.RequestCount);
         Assert.IsFalse(llmHandler.RequestBodies[1].Contains("9999999", StringComparison.Ordinal), "Unreadable Deezer tracks must never be passed to the LLM.");
+    }
+
+    [TestMethod]
+    public void ConversionResultEntry_PreservesUsedLlmFlagAndLlmBadgeVisibility()
+    {
+        var before = new FluentDL.ViewModels.QueueObject(Track("sp-1", "若梦", "Zhou Shen", "若梦", "244"));
+        var after = new FluentDL.ViewModels.QueueObject(Track("dz-1", "若梦", "周深", "若梦", "244"));
+
+        var deterministicEntry = new FluentDL.Helpers.ConversionResultEntry(StatusLevel.Warning, before, after, (0, 0));
+        var llmEntry = new FluentDL.Helpers.ConversionResultEntry(StatusLevel.Warning, before, after, (1, 0), usedLlm: true);
+
+        Assert.IsFalse(deterministicEntry.UsedLlm);
+        Assert.IsTrue(llmEntry.UsedLlm);
+        Assert.AreEqual(Microsoft.UI.Xaml.Visibility.Collapsed, FluentDL.Views.ConversionComparisonRow.LlmBadgeVisibility(false));
+        Assert.AreEqual(Microsoft.UI.Xaml.Visibility.Visible, FluentDL.Views.ConversionComparisonRow.LlmBadgeVisibility(true));
     }
 
     private static SongSearchObject Track(string id, string title, string artists, string album, string duration, string? isrc = null) =>

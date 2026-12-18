@@ -169,7 +169,7 @@ public static class CliArguments
                               or with --stdin (keeps secrets out of shell history). Never prints values.
           config unset        Remove a setting from the CLI settings file.
           config show         Print the CLI settings. Secret keys are shown only as true/false.
-          config models       Query the configured AI fallback endpoint's /models list as JSON.
+          config models       Query the configured LLM fallback endpoint's /models list as JSON.
           auth login          Sign in interactively to TIDAL (PKCE + pasted redirect URL) or Spotify
                               (local loopback OAuth) and save the session to the CLI settings file.
           auth logout         Remove a saved TIDAL or Spotify session from the CLI settings file.
@@ -257,7 +257,7 @@ public static class CliArguments
         Options for config:
           --settings <path>   Use this settings file instead of the default CLI settings file.
           --stdin             (set) Read the value from stdin instead of the command line.
-          --fallback          (models) Query the configured backup AI fallback endpoint instead of primary.
+          --fallback          (models) Query the configured backup LLM fallback endpoint instead of primary.
           Keys: deezer-arl, qobuz-user-id, qobuz-auth-token, qobuz-app-id, qobuz-app-secret,
                 spotify-client-id, spotify-client-secret, tidal-client-id, tidal-client-secret,
                 download-dir, ffmpeg-path, ytdlp-path, file-wildcard, subfolders, replaygain,

@@ -34,16 +34,29 @@ namespace FluentDL.Views;
 
 public sealed partial class LlmModelListItem : ObservableObject
 {
+    private string indexLabel = "1.";
+    private bool canMoveUp;
+    private bool canMoveDown;
+
     public string ModelId { get; }
 
-    [ObservableProperty]
-    private string indexLabel = "1.";
+    public string IndexLabel
+    {
+        get => indexLabel;
+        set => SetProperty(ref indexLabel, value);
+    }
 
-    [ObservableProperty]
-    private bool canMoveUp;
+    public bool CanMoveUp
+    {
+        get => canMoveUp;
+        set => SetProperty(ref canMoveUp, value);
+    }
 
-    [ObservableProperty]
-    private bool canMoveDown;
+    public bool CanMoveDown
+    {
+        get => canMoveDown;
+        set => SetProperty(ref canMoveDown, value);
+    }
 
     public LlmModelListItem(string modelId)
     {
@@ -711,8 +724,8 @@ public sealed partial class SettingsPage : Page
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to save AI fallback matching toggle");
-            ShowInfoBar(InfoBarSeverity.Error, $"Could not save setting: {ex.Message}", 5, "AI fallback matching");
+            _logger.LogWarning(ex, "Failed to save LLM fallback matching toggle");
+            ShowInfoBar(InfoBarSeverity.Error, $"Could not save setting: {ex.Message}", 5, "LLM fallback matching");
         }
     }
 
@@ -727,13 +740,13 @@ public sealed partial class SettingsPage : Page
 
         if (primary.Endpoint.Length > 0 && !LlmMatchGuardrails.TryNormalizeEndpoint(primary.Endpoint, out _, out _, out var primaryEndpointError))
         {
-            ShowInfoBar(InfoBarSeverity.Warning, $"Primary provider: {primaryEndpointError ?? "Invalid endpoint URL."}", 5, "AI fallback matching");
+            ShowInfoBar(InfoBarSeverity.Warning, $"Primary provider: {primaryEndpointError ?? "Invalid endpoint URL."}", 5, "LLM fallback matching");
             return;
         }
 
         if (backup.Endpoint.Length > 0 && !LlmMatchGuardrails.TryNormalizeEndpoint(backup.Endpoint, out _, out _, out var backupEndpointError))
         {
-            ShowInfoBar(InfoBarSeverity.Warning, $"Backup provider: {backupEndpointError ?? "Invalid endpoint URL."}", 5, "AI fallback matching");
+            ShowInfoBar(InfoBarSeverity.Warning, $"Backup provider: {backupEndpointError ?? "Invalid endpoint URL."}", 5, "LLM fallback matching");
             return;
         }
 
@@ -755,22 +768,22 @@ public sealed partial class SettingsPage : Page
             if (enabled && !LlmMatchGuardrails.IsConfigured(saved))
             {
                 var gap = LlmMatchGuardrails.GetProviderConfigGap(primary) ?? "Primary provider is incomplete.";
-                ShowInfoBar(InfoBarSeverity.Warning, $"Settings saved, but AI fallback matching is inactive: {gap}", 5, "AI fallback matching");
+                ShowInfoBar(InfoBarSeverity.Warning, $"Settings saved, but LLM fallback matching is inactive: {gap}", 5, "LLM fallback matching");
             }
             else if (backup.HasAnyField && !LlmMatchGuardrails.IsProviderConfigured(backup))
             {
                 var backupGap = LlmMatchGuardrails.GetProviderConfigGap(backup) ?? "Backup provider is incomplete.";
-                ShowInfoBar(InfoBarSeverity.Warning, $"Primary saved, but backup provider is incomplete and will be skipped: {backupGap}", 5, "AI fallback matching");
+                ShowInfoBar(InfoBarSeverity.Warning, $"Primary saved, but backup provider is incomplete and will be skipped: {backupGap}", 5, "LLM fallback matching");
             }
             else
             {
-                ShowInfoBar(InfoBarSeverity.Success, "Saved AI fallback matching settings.", 3, "AI fallback matching");
+                ShowInfoBar(InfoBarSeverity.Success, "Saved LLM fallback matching settings.", 3, "LLM fallback matching");
             }
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to save AI fallback matching settings");
-            ShowInfoBar(InfoBarSeverity.Error, $"Could not save settings: {ex.Message}", 5, "AI fallback matching");
+            _logger.LogWarning(ex, "Failed to save LLM fallback matching settings");
+            ShowInfoBar(InfoBarSeverity.Error, $"Could not save settings: {ex.Message}", 5, "LLM fallback matching");
         }
     }
 
@@ -809,15 +822,15 @@ public sealed partial class SettingsPage : Page
                     result.Succeeded ? InfoBarSeverity.Success : InfoBarSeverity.Error,
                     result.Message,
                     5,
-                    "AI fallback matching");
+                    "LLM fallback matching");
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.LogWarning(ex, "AI fallback model fetch failed");
+            _logger.LogWarning(ex, "LLM fallback model fetch failed");
             if (!cts.IsCancellationRequested)
             {
-                ShowInfoBar(InfoBarSeverity.Error, $"Could not fetch models: {ex.Message}", 5, "AI fallback matching");
+                ShowInfoBar(InfoBarSeverity.Error, $"Could not fetch models: {ex.Message}", 5, "LLM fallback matching");
             }
         }
         finally
@@ -855,12 +868,12 @@ public sealed partial class SettingsPage : Page
             await localSettings.SaveSettingAsync(SettingsViewModel.LlmMatchFallbackModel, "");
             await localSettings.SaveSettingAsync(SettingsViewModel.LlmMatchFallbackApiKey, "");
             UpdateLlmMatchStatusIndicator();
-            ShowInfoBar(InfoBarSeverity.Informational, "Cleared backup provider.", 3, "AI fallback matching");
+            ShowInfoBar(InfoBarSeverity.Informational, "Cleared backup provider.", 3, "LLM fallback matching");
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to clear AI fallback backup provider");
-            ShowInfoBar(InfoBarSeverity.Error, $"Could not clear backup provider: {ex.Message}", 5, "AI fallback matching");
+            _logger.LogWarning(ex, "Failed to clear LLM fallback backup provider");
+            ShowInfoBar(InfoBarSeverity.Error, $"Could not clear backup provider: {ex.Message}", 5, "LLM fallback matching");
         }
     }
 
@@ -881,17 +894,17 @@ public sealed partial class SettingsPage : Page
                     result.Succeeded ? InfoBarSeverity.Success : InfoBarSeverity.Error,
                     $"Backup provider: {result.Message}",
                     5,
-                    "AI fallback matching");
+                    "LLM fallback matching");
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.LogWarning(ex, "AI fallback backup provider test failed");
+            _logger.LogWarning(ex, "LLM fallback backup provider test failed");
             if (!cts.IsCancellationRequested)
             {
                 _lastBackupLlmTest = new LlmMatchTestResult(false, ex.Message);
                 UpdateLlmMatchStatusIndicator();
-                ShowInfoBar(InfoBarSeverity.Error, $"Backup connection failed: {ex.Message}", 5, "AI fallback matching");
+                ShowInfoBar(InfoBarSeverity.Error, $"Backup connection failed: {ex.Message}", 5, "LLM fallback matching");
             }
         }
         finally
@@ -938,26 +951,26 @@ public sealed partial class SettingsPage : Page
                     primaryResult.Succeeded ? InfoBarSeverity.Success : InfoBarSeverity.Error,
                     primaryResult.Message,
                     5,
-                    "AI fallback matching");
+                    "LLM fallback matching");
             }
             else if (primaryResult.Succeeded && backupResult.Succeeded)
             {
-                ShowInfoBar(InfoBarSeverity.Success, $"Primary: {primaryResult.Message} Backup: {backupResult.Message}", 5, "AI fallback matching");
+                ShowInfoBar(InfoBarSeverity.Success, $"Primary: {primaryResult.Message} Backup: {backupResult.Message}", 5, "LLM fallback matching");
             }
             else
             {
                 var severity = primaryResult.Succeeded || backupResult.Succeeded ? InfoBarSeverity.Warning : InfoBarSeverity.Error;
-                ShowInfoBar(severity, $"Primary: {primaryResult.Message} Backup: {backupResult.Message}", 6, "AI fallback matching");
+                ShowInfoBar(severity, $"Primary: {primaryResult.Message} Backup: {backupResult.Message}", 6, "LLM fallback matching");
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.LogWarning(ex, "AI fallback matching connection test failed");
+            _logger.LogWarning(ex, "LLM fallback matching connection test failed");
             if (!cts.IsCancellationRequested)
             {
                 _lastPrimaryLlmTest = new LlmMatchTestResult(false, ex.Message);
                 UpdateLlmMatchStatusIndicator();
-                ShowInfoBar(InfoBarSeverity.Error, $"Connection failed: {ex.Message}", 5, "AI fallback matching");
+                ShowInfoBar(InfoBarSeverity.Error, $"Connection failed: {ex.Message}", 5, "LLM fallback matching");
             }
         }
         finally

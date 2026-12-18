@@ -59,7 +59,7 @@ internal sealed partial class YoutubeSource : ISearchSource, ILinkSource, IConve
             if (token.IsCancellationRequested)
                 return new MatchResult(null, MatchKind.NotReported);
 
-            // 2. When AI fallback is enabled, run it BEFORE lower-confidence regular-YouTube fan video passes
+            // 2. When LLM fallback is enabled, run it BEFORE lower-confidence regular-YouTube fan video passes
             //    so cross-script or remaster misses (e.g. Della -> 丁噹, Zhou Shen -> 周深) recover official
             //    YouTube Music studio audio instead of falling down to fan reuploads or mashups.
             if (!isrcOnly && llmMatcher != null && await llmMatcher.IsEnabledAsync())
@@ -72,7 +72,7 @@ internal sealed partial class YoutubeSource : ISearchSource, ILinkSource, IConve
                     HydrateTrackForLlmAsync,
                     token);
                 if (llmMatched != null)
-                    return new MatchResult(llmMatched, MatchKind.Close);
+                    return new MatchResult(llmMatched, MatchKind.Close, UsedLlm: true);
 
                 if (token.IsCancellationRequested)
                     return new MatchResult(null, MatchKind.NotReported);

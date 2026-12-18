@@ -530,7 +530,7 @@ internal sealed class OpenAiCompatibleLlmTrackMatcher : ILlmTrackMatcher, IDispo
 
                 if (hasNextFallback)
                 {
-                    Serilog.Log.Debug("AI fallback {Role} provider ({Host}) unavailable; failing over to {NextRole} provider ({NextHost})",
+                    Serilog.Log.Debug("LLM fallback {Role} provider ({Host}) unavailable; failing over to {NextRole} provider ({NextHost})",
                         provider.Role, provider.EndpointUri.Host, ordered[i + 1].Role, ordered[i + 1].EndpointUri.Host);
                 }
             }
@@ -570,7 +570,7 @@ internal sealed class OpenAiCompatibleLlmTrackMatcher : ILlmTrackMatcher, IDispo
                 var hint = statusCode == HttpStatusCode.NotFound
                     ? " Run 'fluentdl-cli config models' or click Fetch models in Settings to check available model IDs."
                     : string.Empty;
-                var warning = $"AI fallback {provider.Role} provider error on {provider.EndpointUri.Host} ({(int)statusCode}): {safeError}{hint}";
+                var warning = $"LLM fallback {provider.Role} provider error on {provider.EndpointUri.Host} ({(int)statusCode}): {safeError}{hint}";
                 Serilog.Log.Warning("{Warning}", warning);
                 EmitWarningOnce($"cfg:{backoffKey}:{(int)statusCode}", warning);
                 return (false, null, safeError, statusCode);
@@ -581,14 +581,14 @@ internal sealed class OpenAiCompatibleLlmTrackMatcher : ILlmTrackMatcher, IDispo
                 var safeError = LlmMatchGuardrails.ScrubSecret(errorMessage, provider.ApiKey);
                 if (statusCode == HttpStatusCode.TooManyRequests)
                 {
-                    var warning = $"AI fallback {provider.Role} provider rate-limited on {provider.EndpointUri.Host}: {safeError}";
+                    var warning = $"LLM fallback {provider.Role} provider rate-limited on {provider.EndpointUri.Host}: {safeError}";
                     Serilog.Log.Warning("{Warning}", warning);
                     EmitWarningOnce($"rl:{provider.EndpointUri.Host}:{provider.Role}", warning);
                 }
                 else
                 {
                     var codeLabel = statusCode.HasValue ? $" ({(int)statusCode.Value})" : string.Empty;
-                    var warning = $"AI fallback {provider.Role} provider error on {provider.EndpointUri.Host}{codeLabel}: {safeError}";
+                    var warning = $"LLM fallback {provider.Role} provider error on {provider.EndpointUri.Host}{codeLabel}: {safeError}";
                     Serilog.Log.Debug("LLM fallback {Role} request to {Host} did not succeed: {Error}", provider.Role, provider.EndpointUri.Host, safeError);
                     EmitWarningOnce($"err:{provider.Fingerprint}:{codeLabel}", warning);
                 }
@@ -609,7 +609,7 @@ internal sealed class OpenAiCompatibleLlmTrackMatcher : ILlmTrackMatcher, IDispo
                 // When another provider is available for failover, back off an unreachable host (for example a stopped
                 // local Ollama server) across all of its models so subsequent tracks spill over immediately.
                 configFailureUntil[provider.EndpointAuthFingerprint] = timeProvider.GetUtcNow() + ConfigFailureBackoff;
-                EmitWarningOnce($"net:{provider.EndpointAuthFingerprint}", $"AI fallback {provider.Role} provider unreachable on {provider.EndpointUri.Host}: {safeMsg}");
+                EmitWarningOnce($"net:{provider.EndpointAuthFingerprint}", $"LLM fallback {provider.Role} provider unreachable on {provider.EndpointUri.Host}: {safeMsg}");
             }
             Serilog.Log.Debug("LLM fallback {Role} request to {Host} failed (HttpRequestException): {Message}",
                 provider.Role, provider.EndpointUri.Host, safeMsg);

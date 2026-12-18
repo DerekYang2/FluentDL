@@ -96,7 +96,7 @@ internal sealed partial class SpotifySource : ISourceSession, ISearchSource, ILi
                 SearchPlayableCandidatesForLlmAsync,
                 HydrateTrackForLlmAsync,
                 token);
-            return matched != null ? new MatchResult(matched, MatchKind.Close) : result;
+            return matched != null ? new MatchResult(matched, MatchKind.Close, UsedLlm: true) : result;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {

@@ -77,7 +77,7 @@ internal sealed partial class DeezerSource : ISourceSession, ISearchSource, ILin
                 SearchPlayableCandidatesForLlmAsync,
                 GetReadableTrackAsync,
                 token);
-            return matched != null ? new MatchResult(matched, MatchKind.Close) : result;
+            return matched != null ? new MatchResult(matched, MatchKind.Close, UsedLlm: true) : result;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
