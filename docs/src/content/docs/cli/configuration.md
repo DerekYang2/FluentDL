@@ -73,6 +73,41 @@ fluentdl-cli config path
 If a value starts with a hyphen (`-`), pass `--` before the value (for example `fluentdl-cli config set file-wildcard -- "- {title}"`) or use `--stdin`.
 :::
 
+### LLM fallback matching (optional)
+
+LLM fallback matching is off by default and runs only when ISRC and standard metadata matching find no result. It uses an OpenAI-compatible chat completions endpoint you configure.
+
+```bash
+# Choose a provider preset or pass a full OpenAI-compatible base URL
+fluentdl-cli config set llm-match-endpoint groq
+
+# Save the API key without putting it in shell history
+fluentdl-cli config set llm-match-api-key --stdin
+
+# List the endpoint's available chat model IDs (JSON output)
+fluentdl-cli config models
+
+# Set one model or an ordered comma-separated fallback list
+fluentdl-cli config set llm-match-model "<primary-model-id>,<fallback-model-id>"
+
+# Enable it and check readiness
+fluentdl-cli config set llm-match-enabled true
+fluentdl-cli check-settings --json
+```
+
+Endpoint presets are `groq`, `gemini`, `openrouter`, `xai`, `openai`, and `ollama`. Pass a full base URL for other OpenAI-compatible services such as LM Studio. Remote endpoints require HTTPS and an API key; plain HTTP is allowed only for localhost, so Ollama and LM Studio work without a key. `config set` accepts presets or base URLs; FluentDL adds `/chat/completions` when it calls the endpoint, and `config models` queries the matching `/models` path and filters out non-chat models.
+
+To add a backup provider:
+
+```bash
+fluentdl-cli config set llm-match-fallback-endpoint gemini
+fluentdl-cli config set llm-match-fallback-api-key --stdin
+fluentdl-cli config models --fallback
+fluentdl-cli config set llm-match-fallback-model "<backup-model-id>"
+```
+
+Models are tried in the order given. The backup provider takes over when the primary provider fails or hits a rate limit. `check-settings --json` reports `"llmMatching": true` when LLM fallback matching is enabled and at least one provider is configured. On Windows, `fluentdl-cli` reads FluentDL Desktop's saved settings, including LLM fallback settings, read-only and overlays CLI settings on top in memory. See [AI fallback matching](/FluentDL/ai-fallback-matching/) for guardrails and Desktop setup.
+
 ### Supported config keys and environment variables
 
 Every environment variable below overrides the loaded settings for a single run without writing to disk:
@@ -94,7 +129,8 @@ Every environment variable below overrides the loaded settings for a single run 
 | `file-wildcard` | - | No | Filename wildcard template |
 | `subfolders` | - | No | Create track/album subfolders (`true`/`false`) |
 | `replaygain` | - | No | Write ReplayGain 2.0 tags automatically (`true`/`false`) |
-| `llm-match-enabled` | `FLUENTDL_LLM_MATCH_ENABLED` | No | Enable optional AI fallback matching (`true`/`false`) |
+| `output` | `FLUENTDL_OUTPUT` | No | Output format: `auto`, `json`, or `pretty` |
+| `llm-match-enabled` | `FLUENTDL_LLM_MATCH_ENABLED` | No | Enable optional LLM fallback matching (`true`/`false`) |
 | `llm-match-endpoint` | `FLUENTDL_LLM_MATCH_ENDPOINT` | No | Primary OpenAI-compatible base URL or preset (`groq`, `gemini`, `openrouter`, `xai`, `openai`, `ollama`) |
 | `llm-match-model` | `FLUENTDL_LLM_MATCH_MODEL` | No | Primary model ID or comma-separated fallback list |
 | `llm-match-api-key` | `FLUENTDL_LLM_MATCH_API_KEY` | Yes | Primary provider API key (optional for localhost) |
@@ -102,16 +138,16 @@ Every environment variable below overrides the loaded settings for a single run 
 | `llm-match-fallback-model` | `FLUENTDL_LLM_MATCH_FALLBACK_MODEL` | No | Optional backup model ID or comma-separated fallback list |
 | `llm-match-fallback-api-key` | `FLUENTDL_LLM_MATCH_FALLBACK_API_KEY` | Yes | Optional backup provider API key |
 
-Run `fluentdl-cli config models` (or `fluentdl-cli config models --fallback` for the backup provider) to query the configured endpoint's `/models` list as JSON. See [AI fallback matching](/FluentDL/ai-fallback-matching/) for full setup and guardrails.
+See [AI fallback matching](/FluentDL/ai-fallback-matching/) for guardrails and Desktop setup.
 
 Additionally, `FLUENTDL_SETTINGS_PATH` selects the settings file path when `--settings` is not passed.
 
 ## Checking what is ready
 
-Run `check-settings` to see where settings loaded from, which sources have credentials ready, whether AI fallback matching is enabled, and whether FFmpeg was found:
+Run `check-settings --json` to see where settings loaded from, which sources have credentials ready, whether LLM fallback matching is ready (`llmMatching`), and whether FFmpeg was found:
 
 ```bash
-fluentdl-cli check-settings
+fluentdl-cli check-settings --json
 ```
 
 It prints compact JSON with boolean readiness flags (`sources.qobuz`, `sources.tidal`, `sources.deezer`, `sources.spotify`, `sources.spotifyUser`, `llmMatching`, `ffmpegAvailable`) and never exposes secrets.

@@ -132,6 +132,8 @@ You do not need to re-enter your sign-ins. On Windows, `fluentdl-cli` automatica
 Inside WSL2, `fluentdl-cli` runs as a Linux binary and reads `~/.config/fluentdl-cli/settings.json`. It does not read your Windows FluentDL Desktop settings automatically, and Windows DPAPI OAuth sessions cannot be copied into WSL2. Run `config set` and `auth login` inside WSL2 directly.
 :::
 
+To rescue hard matches, configure optional [LLM fallback matching](/FluentDL/ai-fallback-matching/#set-up-in-fluentdl-cli) with an OpenAI-compatible model endpoint.
+
 ## Quick start
 
 ```bash

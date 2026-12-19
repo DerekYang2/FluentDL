@@ -7,8 +7,8 @@ Open **Settings** from the bottom of the navigation menu. Most options explain t
 
 | Section | Contains |
 | --- | --- |
-| **General** | Auto Play, notifications, thread counts, queue backups, FFmpeg, and yt-dlp |
-| **Downloads** | Download directory, file naming, subfolders, cover art, quality, lyrics, ReplayGain, and AI fallback matching |
+| **General** | Auto Play, notifications, thread counts, queue backups, FFmpeg, yt-dlp, and LLM fallback matching |
+| **Downloads** | Download directory, file naming, subfolders, cover art, quality, lyrics, and ReplayGain |
 | **Authentication** | Service Access matrix and sign-ins for Deezer, Qobuz, Spotify, and TIDAL |
 | **Personalization** | Theme and shortcut buttons on Search, Local, and Queue |
 | **Import and Export** | Saving, loading, and resetting all settings |
@@ -23,6 +23,7 @@ Open **Settings** from the bottom of the navigation menu. Most options explain t
 - **Backups** saves the queue automatically each time you clear it. See [Save and restore the queue](/FluentDL/queue/#save-and-restore-the-queue).
 - **FFmpeg Directory** lets you override the bundled FFmpeg. See [FFmpeg](#ffmpeg).
 - **yt-dlp** configures `yt-dlp.exe` for YouTube downloads. See [yt-dlp](/FluentDL/services/youtube/#yt-dlp).
+- **LLM fallback matching** configures an optional bring-your-own-key OpenAI-compatible model (with ordered multi-model fallback and an optional backup provider) used only when standard ISRC and metadata matching fail. See [AI fallback matching](/FluentDL/ai-fallback-matching/).
 
 ### FFmpeg
 
@@ -40,7 +41,6 @@ To confirm FluentDL can run your FFmpeg, check the [log](/FluentDL/logging-and-d
 - **Download Quality** sets the target quality for Deezer, Qobuz, Spotify, TIDAL, and YouTube.
 - **Download Lyrics** downloads `.lrc` or `.txt` lyrics automatically alongside tracks. See [Download lyrics](/FluentDL/local-explorer/#download-lyrics).
 - **ReplayGain** writes ReplayGain 2.0 tags to downloads automatically (off by default). Its gain adjustment and clipping options also set the starting values for Local's ReplayGain dialog. See [ReplayGain](/FluentDL/replaygain/#downloads).
-- **AI fallback matching** configures an optional bring-your-own-key OpenAI-compatible model (with ordered multi-model fallback and an optional backup provider) used only when standard ISRC and metadata matching fail. See [AI fallback matching](/FluentDL/ai-fallback-matching/).
 
 See [Download folders and file names](/FluentDL/download-folders/) for subfolder rules, wildcards, and cover art.
 
