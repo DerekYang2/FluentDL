@@ -57,7 +57,7 @@ public sealed class ReplayGainRow(
 // saves them, and changing an option discards them so stale gains can't be written.
 public sealed partial class ReplayGainDialog : UserControl
 {
-    private const string WikiLink = "https://github.com/DerekYang2/FluentDL/wiki/ReplayGain";
+    private const string DocsLink = "https://derekyang2.github.io/FluentDL/replaygain/";
 
     private enum State { Ready, Analyzing, Analyzed, Writing }
 
@@ -96,7 +96,7 @@ public sealed partial class ReplayGainDialog : UserControl
             OffsetSlider.Value = await SettingsViewModel.GetSetting<double?>(SettingsViewModel.ReplayGainOffset) ?? 0;
             ClipCheckBox.IsChecked = await SettingsViewModel.GetSetting<bool?>(SettingsViewModel.ReplayGainPreventClipping) ?? false;
             SetInfo(InfoBarSeverity.Informational,
-                $"Measure the loudness of the <b>{songs.Count}</b> tracks in Local. <a href='{WikiLink}'>Read more on the wiki</a>.");
+                $"Measure the loudness of the <b>{songs.Count}</b> tracks in Local. <a href='{DocsLink}'>Read more in the docs</a>.");
         }
 
         await Dialog.ShowAsync();

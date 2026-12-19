@@ -354,6 +354,14 @@ jobs:
             echo ""
             echo "## Installation"
             echo ""
+            echo "### Homebrew (macOS and Linux)"
+            echo ""
+            echo '```bash'
+            echo "brew install derekyang2/tap/fluentdl-cli"
+            echo '```'
+            echo ""
+            echo "(Update later with \`brew upgrade fluentdl-cli\`.)"
+            echo ""
             echo "### Windows (Winget)"
             echo ""
             echo "Install from the attached [Winget manifest](https://github.com/$GH_REPO/releases/download/$TAG/fluentdl-cli-$VERSION-winget-manifest.zip) (requires \`winget settings --enable LocalManifestFiles\` once in an Admin shell):"
@@ -372,7 +380,7 @@ jobs:
             echo ""
             echo "## Documentation"
             echo ""
-            echo "See the [CLI Wiki](https://github.com/$GH_REPO/wiki/CLI), [CLI README](https://github.com/$GH_REPO/blob/master/FluentDL.Cli/README.md), [SKILL.md](https://github.com/$GH_REPO/blob/master/FluentDL.Cli/SKILL.md) (for AI agents), or run \`fluentdl-cli --help\`."
+            echo "See the [CLI docs](https://derekyang2.github.io/FluentDL/cli/), [CLI README](https://github.com/$GH_REPO/blob/master/FluentDL.Cli/README.md), [SKILL.md](https://github.com/$GH_REPO/blob/master/FluentDL.Cli/SKILL.md) (for AI agents), or run \`fluentdl-cli --help\`."
           } > "$notes"
 
           if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then

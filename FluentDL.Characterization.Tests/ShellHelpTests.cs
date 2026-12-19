@@ -6,11 +6,11 @@ namespace FluentDL.Characterization.Tests;
 public class ShellHelpTests
 {
     [TestMethod]
-    public void HelpUsesTheExistingProjectWikiOverHttps()
+    public void HelpUsesTheProjectDocsOverHttps()
     {
         Assert.AreEqual("https", ShellPage.HelpUri.Scheme);
-        Assert.AreEqual("github.com", ShellPage.HelpUri.Host);
-        Assert.AreEqual("/DerekYang2/FluentDL/wiki", ShellPage.HelpUri.AbsolutePath);
+        Assert.AreEqual("derekyang2.github.io", ShellPage.HelpUri.Host);
+        Assert.AreEqual("/FluentDL/", ShellPage.HelpUri.AbsolutePath);
         Assert.AreEqual(string.Empty, ShellPage.HelpUri.Query);
     }
 }

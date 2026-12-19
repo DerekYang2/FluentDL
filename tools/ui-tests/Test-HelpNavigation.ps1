@@ -48,22 +48,22 @@ try {
     $script:hwnd = ($windows | Where-Object { $_.className -eq 'WinUIDesktopWin32WindowClass' -and $_.title -eq 'FluentDL' } | Select-Object -First 1).hwnd
     if (-not $script:hwnd) { throw 'No fixture window.' }
     Ui @('wait-for','SearchBox','-t','5000') | Out-Null
-    Test 'Help opens the project wiki without changing the selected app page' {
+    Test 'Help opens the project docs without changing the selected app page' {
         Ui @('invoke','HelpFixtureArm') | Out-Null
         Ui @('invoke','HelpFixtureLight') | Out-Null
         Ui @('wait-for','HelpNavigationItem','-p','Name','--value','Help','-t','3000') | Out-Null
-        Ui @('wait-for','HelpNavigationItem','-p','HelpText','--value','Open the FluentDL wiki in your browser','-t','3000') | Out-Null
+        Ui @('wait-for','HelpNavigationItem','-p','HelpText','--value','Open the FluentDL docs in your browser','-t','3000') | Out-Null
         Ui @('hover','HelpNavigationItem') | Out-Null
         Capture '01-help-light.png'
         # This command item has no InvokePattern. The driver's selection fallback invokes it twice.
         Ui @('click','HelpNavigationItem') | Out-Null
-        Wait '*calls=1; launched=True; samePage=True; sameSelection=True; uri=https://github.com/DerekYang2/FluentDL/wiki' | Out-Null
+        Wait '*calls=1; launched=True; samePage=True; sameSelection=True; uri=https://derekyang2.github.io/FluentDL/' | Out-Null
     }
     Test 'The collapsed-pane Help action supports keyboard Enter' {
         Ui @('invoke','HelpFixtureCompact') | Out-Null
         Ui @('focus','HelpNavigationItem') | Out-Null
         Ui @('send-keys','enter','--via','send-input') | Out-Null
-        Wait '*calls=2; launched=True; samePage=True; sameSelection=True; uri=https://github.com/DerekYang2/FluentDL/wiki' | Out-Null
+        Wait '*calls=2; launched=True; samePage=True; sameSelection=True; uri=https://derekyang2.github.io/FluentDL/' | Out-Null
         Capture '02-help-collapsed.png'
         Ui @('invoke','HelpFixtureCompact') | Out-Null
     }
@@ -88,10 +88,10 @@ try {
             Ui @('wait-for','HelpLaunchError','--gone','-t','3000') | Out-Null
         }
     }
-    Test 'Windows accepts the wiki URL through the actual default-browser launcher' {
+    Test 'Windows accepts the docs URL through the actual default-browser launcher' {
         Ui @('invoke','HelpFixtureReal') | Out-Null
         Ui @('click','HelpNavigationItem') | Out-Null
-        Wait 'mode=real; calls=5; launched=True; samePage=True; sameSelection=True; uri=https://github.com/DerekYang2/FluentDL/wiki' | Out-Null
+        Wait 'mode=real; calls=5; launched=True; samePage=True; sameSelection=True; uri=https://derekyang2.github.io/FluentDL/' | Out-Null
     }
 }
 catch {

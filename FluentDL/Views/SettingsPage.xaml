@@ -1074,7 +1074,7 @@
                         Header="ReplayGain">
                         <local:SettingsExpander.Description>
                             <TextBlock>
-                                Write ReplayGain tags so players can play every track at the same loudness.&#32;<Hyperlink NavigateUri="https://github.com/DerekYang2/FluentDL/wiki/ReplayGain">Learn more</Hyperlink>.</TextBlock>
+                                Write ReplayGain tags so players can play every track at the same loudness.&#32;<Hyperlink NavigateUri="https://derekyang2.github.io/FluentDL/replaygain/">Learn more</Hyperlink>.</TextBlock>
                         </local:SettingsExpander.Description>
                         <local:SettingsExpander.HeaderIcon>
                             <FontIcon Glyph="&#xF4C3;" />
@@ -1211,7 +1211,7 @@
                             <local:SettingsCard HorizontalContentAlignment="Stretch" Header="Deezer ARL">
                                 <local:SettingsCard.Description>
                                     <TextBlock>
-                                        Enter your Deezer&#32;<Hyperlink NavigateUri="https://github.com/DerekYang2/FluentDL/wiki/Authentication#deezer">ARL</Hyperlink>
+                                        Enter your Deezer&#32;<Hyperlink NavigateUri="https://derekyang2.github.io/FluentDL/services/deezer/#get-your-arl">ARL</Hyperlink>
                                         &#8291;</TextBlock>
                                 </local:SettingsCard.Description>
                                 <helpers:CustomPasswordBox
@@ -1243,7 +1243,7 @@
                         </local:SettingsExpander.HeaderIcon>
                         <local:SettingsExpander.Description>
                             <TextBlock>
-                                Sign in using an&#32;<Hyperlink NavigateUri="https://github.com/DerekYang2/FluentDL/wiki/Authentication#qobuz">ID and Token.</Hyperlink>
+                                Sign in using an&#32;<Hyperlink NavigateUri="https://derekyang2.github.io/FluentDL/services/qobuz/#get-your-id-and-token">ID and Token.</Hyperlink>
                                 &#8291;Use a fixed App ID/Secret to keep ID/Token working across Qobuz web player updates.</TextBlock>
                         </local:SettingsExpander.Description>
                         <Grid HorizontalAlignment="Stretch">
@@ -1369,7 +1369,7 @@
                         <local:SettingsExpander.Description>
                             <!--Removed text for now: Alternatively, ensure you are logged into the <Hyperlink NavigateUri="https://open.spotify.com/">web player</Hyperlink> for automatic authentication.-->
                             <TextBlock>
-                                Optional: Use the official API by entering your own&#32;<Hyperlink NavigateUri="https://github.com/DerekYang2/FluentDL/wiki/Authentication#spotify">developer app credentials</Hyperlink>
+                                Optional: Use the official API by entering your own&#32;<Hyperlink NavigateUri="https://derekyang2.github.io/FluentDL/services/spotify/#set-up-developer-credentials">developer app credentials</Hyperlink>
                                 (requires premium subscription). This method is more stable.</TextBlock>
                         </local:SettingsExpander.Description>
                         <local:SettingsExpander.HeaderIcon>
@@ -1429,7 +1429,7 @@
                                         <TextBlock Text="Read private playlists and upload playlists." />
                                         <TextBlock Text="Development Mode: add your account under Developer Dashboard &gt; your app &gt; Settings &gt; Users Management." TextWrapping="Wrap" />
                                         <TextBlock>
-                                            Add this redirect URI to your&#32;<Hyperlink NavigateUri="https://github.com/DerekYang2/FluentDL/wiki/Authentication#about-playlists">Spotify app</Hyperlink>:</TextBlock>
+                                            Add this redirect URI to your&#32;<Hyperlink NavigateUri="https://derekyang2.github.io/FluentDL/services/spotify/#private-playlists">Spotify app</Hyperlink>:</TextBlock>
                                         <Border
                                             Padding="4,4"
                                             HorizontalAlignment="Left"
@@ -1902,7 +1902,7 @@
                                     </HyperlinkButton>
 
                                     <!--  Help Link  -->
-                                    <HyperlinkButton NavigateUri="https://github.com/DerekYang2/FluentDL/wiki">
+                                    <HyperlinkButton NavigateUri="https://derekyang2.github.io/FluentDL/">
                                         <StackPanel Orientation="Horizontal" Spacing="6">
                                             <FontIcon FontSize="14" Glyph="&#xE71B;" />
                                             <TextBlock Text="Help" />

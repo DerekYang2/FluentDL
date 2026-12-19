@@ -1,6 +1,6 @@
 // Builds FluentDL's Store MSIX files and sideload release ZIPs for x64 and ARM64.
 // Start it with build_packages.cmd in this folder: double-click it for prompts, or pass options.
-// It needs the .NET 10 SDK or later. See https://github.com/DerekYang2/FluentDL/wiki/Packaging.
+// It needs the .NET 10 SDK or later. See https://derekyang2.github.io/FluentDL/packaging/
 
 using System.Diagnostics;
 using System.IO.Compression;

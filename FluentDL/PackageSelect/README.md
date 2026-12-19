@@ -7,8 +7,8 @@ which needs the .NET 10 SDK or later.
 To skip the prompts, pass options, for example:
 
 ```powershell
-.\PackageSelect\build_packages.cmd --version 3.8.0.0 --channel Store
+.\PackageSelect\build_packages.cmd --version 4.0.0.0 --channel Store
 ```
 
-See the wiki's [Packaging](https://github.com/DerekYang2/FluentDL/wiki/Packaging) page for
+See [Packaging](https://derekyang2.github.io/FluentDL/packaging/) in the docs for
 requirements, options, output files and Windows Sandbox testing.
