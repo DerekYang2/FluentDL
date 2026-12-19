@@ -321,7 +321,7 @@ public sealed class CliConfigTests : IDisposable
             [
                 "deezer-arl", "qobuz-user-id", "qobuz-auth-token", "qobuz-app-id", "qobuz-app-secret",
                 "spotify-client-id", "spotify-client-secret", "tidal-client-id", "tidal-client-secret",
-                "download-dir", "ffmpeg-path", "ytdlp-path", "file-wildcard", "subfolders", "replaygain",
+                "download-dir", "ffmpeg-path", "ytdlp-path", "file-wildcard", "subfolders", "replaygain", "output",
                 "llm-match-enabled", "llm-match-endpoint", "llm-match-model", "llm-match-api-key",
                 "llm-match-fallback-endpoint", "llm-match-fallback-model", "llm-match-fallback-api-key",
             ],
@@ -331,6 +331,9 @@ public sealed class CliConfigTests : IDisposable
         Assert.Equal(SettingKeys.QobuzId, qobuzId.SettingKey);
         Assert.True(CliConfigStore.TryGetKey("replaygain", out var replayGain));
         Assert.Equal(CliSettingKeys.ReplayGainAutoApply, replayGain.SettingKey);
+        Assert.True(CliConfigStore.TryGetKey("output", out var outputKey));
+        Assert.Equal(CliSettingKeys.OutputFormat, outputKey.SettingKey);
+        Assert.False(outputKey.IsSecret);
         Assert.True(CliConfigStore.TryGetKey("llm-match-api-key", out var llmApiKey));
         Assert.True(llmApiKey.IsSecret);
         Assert.Equal(SettingKeys.LlmMatchApiKey, llmApiKey.SettingKey);
@@ -340,7 +343,7 @@ public sealed class CliConfigTests : IDisposable
         Assert.False(CliConfigStore.TryGetKey("overwrite", out _));
         Assert.False(CliConfigStore.TryGetKey(null, out _));
 
-        Assert.Equal(19, CliConfigStore.EnvironmentOverrides.Count);
+        Assert.Equal(20, CliConfigStore.EnvironmentOverrides.Count);
         Assert.All(CliConfigStore.EnvironmentOverrides, o => Assert.StartsWith("FLUENTDL_", o.Variable));
     }
 
