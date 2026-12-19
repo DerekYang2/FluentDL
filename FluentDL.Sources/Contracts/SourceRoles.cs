@@ -175,7 +175,7 @@ public sealed record LinkRequest(bool IsFirstPage, PageRequest Page, bool AlbumM
 public sealed record ConnectResult(bool Connected, StatusLevel Level, string? Message);
 
 /// <summary>The match found, if any, and the badge the queue shows for it.</summary>
-public sealed record MatchResult(SongSearchObject? Track, MatchKind Kind);
+public sealed record MatchResult(SongSearchObject? Track, MatchKind Kind, bool UsedLlm = false);
 
 /// <summary>Finding an album by its UPC (barcode). Album conversion tries this before an album search.</summary>
 public interface IAlbumUpcSource : ISource

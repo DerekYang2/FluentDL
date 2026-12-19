@@ -4,6 +4,7 @@ using FluentDL.Core.Helpers;
 using FluentDL.Core.Sources;
 using FluentDL.Models;
 using FluentDL.Services.CustomSpotify;
+using FluentDL.Services.Matching;
 using FluentDL.Services.Playlists;
 
 namespace FluentDL.Services.Sources;
@@ -20,13 +21,15 @@ internal sealed partial class SpotifySource : ISourceSession, ISearchSource, ILi
     private readonly ISpotifyISRCService injectedIsrcService;
     private readonly SpotifyPlaylistClient playlists;
     private readonly SpotifyUserSessionStore userSessions;
+    private readonly ILlmTrackMatcher? llmMatcher;
 
-    public SpotifySource(ILocalSettingsService settings, ISpotifyWebService webService, ISpotifyISRCService isrcService)
+    public SpotifySource(ILocalSettingsService settings, ISpotifyWebService webService, ISpotifyISRCService isrcService, ILlmTrackMatcher? llmMatcher = null)
     {
         this.settings = settings;
         userSessions = new(settings);
         injectedWebService = webService;
         injectedIsrcService = isrcService;
+        this.llmMatcher = llmMatcher;
         playlists = new SpotifyPlaylistClient(() => userAuthorization is { CanWritePlaylists: true } auth && playlistUserId != null
             ? new(playlistUserId, auth, auth.GetAccessTokenAsync) : null);
     }
@@ -78,8 +81,41 @@ internal sealed partial class SpotifySource : ISourceSession, ISearchSource, ILi
     }
 
     // GetSpotifyTrack reads song.Isrc itself and never used a looked-up ISRC, so the passed one is ignored.
-    public Task<MatchResult> FindEquivalentAsync(SongSearchObject song, string? isrc, CancellationToken token, bool isrcOnly = false) =>
-        CallbackResults.Match(callback => GetSpotifyTrack(song, token, callback));
+    public async Task<MatchResult> FindEquivalentAsync(SongSearchObject song, string? isrc, CancellationToken token, bool isrcOnly = false)
+    {
+        var result = await CallbackResults.Match(callback => GetSpotifyTrack(song, token, callback));
+        if (isrcOnly || !IsInitialized || result.Kind != MatchKind.NotFound || llmMatcher == null)
+            return result;
+
+        try
+        {
+            var matched = await llmMatcher.MatchAsync(
+                song,
+                Descriptor.Id,
+                Descriptor.DisplayName,
+                SearchPlayableCandidatesForLlmAsync,
+                HydrateTrackForLlmAsync,
+                token);
+            return matched != null ? new MatchResult(matched, MatchKind.Close, UsedLlm: true) : result;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return new MatchResult(null, MatchKind.NotReported);
+        }
+    }
+
+    private async Task<IReadOnlyList<SongSearchObject>> SearchPlayableCandidatesForLlmAsync(string query, int limit, CancellationToken token)
+    {
+        var results = new List<SongSearchObject>(limit);
+        await GeneralSearch(results, query, token, offset: 0, limit: limit, albumMode: false);
+        return results;
+    }
+
+    private async Task<SongSearchObject?> HydrateTrackForLlmAsync(string trackId, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        return await GetTrack(trackId);
+    }
 
     public Task<string?> GetIsrcAsync(string trackId) => GetIsrcFromId(trackId);
 

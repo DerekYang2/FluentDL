@@ -1,3 +1,4 @@
+using FluentDL.Cli.Output;
 using FluentDL.Core.Sources;
 
 namespace FluentDL.Cli;
@@ -17,6 +18,7 @@ public enum CliCommandKind
     ConfigSet,
     ConfigUnset,
     ConfigShow,
+    ConfigModels,
     AuthLogin,
     AuthLogout,
     AuthStatus,
@@ -61,7 +63,9 @@ public sealed record CliOptions(
     string? InputFile = null,
     bool ExplicitSources = false,
     string? AuthProvider = null,
-    bool NoBrowser = false);
+    bool NoBrowser = false,
+    bool ConfigFallback = false,
+    CliOutputFormat OutputFormat = CliOutputFormat.Auto);
 
 public sealed record CliParseResult(CliOptions? Options, string? Error)
 {
@@ -141,6 +145,7 @@ public static class CliArguments
           fluentdl-cli config set <key> [<value>] [--stdin] [--settings <path>]
           fluentdl-cli config unset <key> [--settings <path>]
           fluentdl-cli config show [--settings <path>]
+          fluentdl-cli config models [--fallback] [--settings <path>]
           fluentdl-cli auth login <tidal|spotify> [--no-browser] [--settings <path>]
           fluentdl-cli auth logout <tidal|spotify> [--settings <path>]
           fluentdl-cli auth status [--settings <path>]
@@ -166,6 +171,7 @@ public static class CliArguments
                               or with --stdin (keeps secrets out of shell history). Never prints values.
           config unset        Remove a setting from the CLI settings file.
           config show         Print the CLI settings. Secret keys are shown only as true/false.
+          config models       Query the configured LLM fallback endpoint's /models list as JSON.
           auth login          Sign in interactively to TIDAL (PKCE + pasted redirect URL) or Spotify
                               (local loopback OAuth) and save the session to the CLI settings file.
           auth logout         Remove a saved TIDAL or Spotify session from the CLI settings file.
@@ -253,13 +259,25 @@ public static class CliArguments
         Options for config:
           --settings <path>   Use this settings file instead of the default CLI settings file.
           --stdin             (set) Read the value from stdin instead of the command line.
+          --fallback          (models) Query the configured backup LLM fallback endpoint instead of primary.
           Keys: deezer-arl, qobuz-user-id, qobuz-auth-token, qobuz-app-id, qobuz-app-secret,
                 spotify-client-id, spotify-client-secret, tidal-client-id, tidal-client-secret,
-                download-dir, ffmpeg-path, ytdlp-path, file-wildcard, subfolders, replaygain
+                download-dir, ffmpeg-path, ytdlp-path, file-wildcard, subfolders, replaygain, output,
+                llm-match-enabled, llm-match-endpoint, llm-match-model, llm-match-api-key,
+                llm-match-fallback-endpoint, llm-match-fallback-model, llm-match-fallback-api-key
+          Endpoint presets: groq, gemini, openrouter, xai, openai, ollama
 
         Options for auth:
           --no-browser        (login) Print the authorize URL without launching a browser automatically.
           --settings <path>   Use this settings file instead of the default CLI settings file.
+
+        Output:
+          By default (auto), commands print formatted tables and progress when stdout is an interactive
+          terminal (TTY), and JSON/JSONL whenever stdout is piped or redirected.
+          --json              Force JSON/JSONL output even on an interactive terminal (recommended for scripts and AI agents).
+          --pretty            Force human-readable output even when stdout is piped (not valid with stream or --jsonl).
+          FLUENTDL_OUTPUT     Set default output mode for one run: auto, json, or pretty (or save with 'config set output <mode>').
+          NO_COLOR            Disable ANSI color codes when set to any non-empty value.
 
         Settings:
           Without --settings, fluentdl-cli reads the file named by FLUENTDL_SETTINGS_PATH, or else the
@@ -271,46 +289,108 @@ public static class CliArguments
             FLUENTDL_DEEZER_ARL, FLUENTDL_QOBUZ_USER_ID, FLUENTDL_QOBUZ_AUTH_TOKEN, FLUENTDL_QOBUZ_APP_ID,
             FLUENTDL_QOBUZ_APP_SECRET, FLUENTDL_SPOTIFY_CLIENT_ID, FLUENTDL_SPOTIFY_CLIENT_SECRET,
             FLUENTDL_TIDAL_CLIENT_ID, FLUENTDL_TIDAL_CLIENT_SECRET, FLUENTDL_FFMPEG_PATH,
-            FLUENTDL_YTDLP_PATH, FLUENTDL_DOWNLOAD_DIR
+            FLUENTDL_YTDLP_PATH, FLUENTDL_DOWNLOAD_DIR, FLUENTDL_OUTPUT, FLUENTDL_LLM_MATCH_ENABLED,
+            FLUENTDL_LLM_MATCH_ENDPOINT, FLUENTDL_LLM_MATCH_MODEL, FLUENTDL_LLM_MATCH_API_KEY,
+            FLUENTDL_LLM_MATCH_FALLBACK_ENDPOINT, FLUENTDL_LLM_MATCH_FALLBACK_MODEL,
+            FLUENTDL_LLM_MATCH_FALLBACK_API_KEY
         """;
 
     public static CliParseResult Parse(string[] args)
     {
-        if (args.Length == 0)
+        var leadingFormat = CliOutputFormat.Auto;
+        var offset = 0;
+        while (offset < args.Length)
+        {
+            var token = args[offset].Trim();
+            if (TryReadOutputFormatFlag(token, ref leadingFormat, out var leadingError))
+            {
+                if (leadingError is not null)
+                    return new CliParseResult(null, leadingError);
+                offset++;
+                continue;
+            }
+            break;
+        }
+
+        if (offset >= args.Length)
             return new CliParseResult(null, "Missing command. Use 'download', 'stream', 'search', 'match', 'playlists', 'check-settings', 'update-ytdlp', 'config', 'auth', or '--help'.");
 
-        var first = args[0].Trim();
+        var first = args[offset].Trim();
+        var rest = args[(offset + 1)..];
+
+        CliParseResult result;
         if (IsHelpToken(first))
-            return Success(CliCommandKind.Help);
+            result = Success(CliCommandKind.Help);
+        else if (string.Equals(first, "check-settings", StringComparison.OrdinalIgnoreCase))
+            result = ParseCheckSettings(rest);
+        else if (string.Equals(first, "download", StringComparison.OrdinalIgnoreCase))
+            result = ParseDownload(rest);
+        else if (string.Equals(first, "stream", StringComparison.OrdinalIgnoreCase))
+            result = ParseStream(rest);
+        else if (string.Equals(first, "search", StringComparison.OrdinalIgnoreCase))
+            result = ParseSearch(rest);
+        else if (string.Equals(first, "match", StringComparison.OrdinalIgnoreCase))
+            result = ParseMatch(rest);
+        else if (string.Equals(first, "playlists", StringComparison.OrdinalIgnoreCase))
+            result = ParsePlaylists(rest);
+        else if (string.Equals(first, "update-ytdlp", StringComparison.OrdinalIgnoreCase))
+            result = ParseUpdateYtdlp(rest);
+        else if (string.Equals(first, "config", StringComparison.OrdinalIgnoreCase))
+            result = ParseConfig(rest);
+        else if (string.Equals(first, "auth", StringComparison.OrdinalIgnoreCase))
+            result = ParseAuth(rest);
+        else
+            return new CliParseResult(null, $"Unknown command '{first}'. Use 'download', 'stream', 'search', 'match', 'playlists', 'check-settings', 'update-ytdlp', 'config', 'auth', or '--help'.");
 
-        if (string.Equals(first, "check-settings", StringComparison.OrdinalIgnoreCase))
-            return ParseCheckSettings(args[1..]);
+        return ApplyLeadingOutputFormat(result, leadingFormat);
+    }
 
-        if (string.Equals(first, "download", StringComparison.OrdinalIgnoreCase))
-            return ParseDownload(args[1..]);
+    private static CliParseResult ApplyLeadingOutputFormat(CliParseResult result, CliOutputFormat leadingFormat)
+    {
+        if (!result.IsSuccess || leadingFormat == CliOutputFormat.Auto || result.Options!.Command == CliCommandKind.Help)
+            return result;
 
-        if (string.Equals(first, "stream", StringComparison.OrdinalIgnoreCase))
-            return ParseStream(args[1..]);
+        var opt = result.Options;
+        if (opt.OutputFormat != CliOutputFormat.Auto && opt.OutputFormat != leadingFormat)
+            return new CliParseResult(null, "Cannot combine --json and --pretty.");
 
-        if (string.Equals(first, "search", StringComparison.OrdinalIgnoreCase))
-            return ParseSearch(args[1..]);
+        if (leadingFormat == CliOutputFormat.Pretty)
+        {
+            if (opt.Command == CliCommandKind.Stream)
+                return new CliParseResult(null, "The 'stream' command emits strict JSON only and does not support --pretty.");
+            if (opt.Command == CliCommandKind.PlaylistsTracks && opt.JsonLines)
+                return new CliParseResult(null, "Cannot combine --pretty with --jsonl.");
+        }
 
-        if (string.Equals(first, "match", StringComparison.OrdinalIgnoreCase))
-            return ParseMatch(args[1..]);
+        return new CliParseResult(opt with { OutputFormat = leadingFormat }, null);
+    }
 
-        if (string.Equals(first, "playlists", StringComparison.OrdinalIgnoreCase))
-            return ParsePlaylists(args[1..]);
+    private static bool TryReadOutputFormatFlag(string token, ref CliOutputFormat format, out string? error)
+    {
+        error = null;
+        if (string.Equals(token, "--json", StringComparison.OrdinalIgnoreCase))
+        {
+            if (format == CliOutputFormat.Pretty)
+            {
+                error = "Cannot combine --json and --pretty.";
+                return true;
+            }
+            format = CliOutputFormat.Json;
+            return true;
+        }
 
-        if (string.Equals(first, "update-ytdlp", StringComparison.OrdinalIgnoreCase))
-            return ParseUpdateYtdlp(args[1..]);
+        if (string.Equals(token, "--pretty", StringComparison.OrdinalIgnoreCase))
+        {
+            if (format == CliOutputFormat.Json)
+            {
+                error = "Cannot combine --json and --pretty.";
+                return true;
+            }
+            format = CliOutputFormat.Pretty;
+            return true;
+        }
 
-        if (string.Equals(first, "config", StringComparison.OrdinalIgnoreCase))
-            return ParseConfig(args[1..]);
-
-        if (string.Equals(first, "auth", StringComparison.OrdinalIgnoreCase))
-            return ParseAuth(args[1..]);
-
-        return new CliParseResult(null, $"Unknown command '{first}'. Use 'download', 'stream', 'search', 'match', 'playlists', 'check-settings', 'update-ytdlp', 'config', 'auth', or '--help'.");
+        return false;
     }
 
     private static CliParseResult ParseAuth(string[] args)
@@ -347,6 +427,7 @@ public static class CliArguments
         var rest = args[1..];
         string? settingsPath = null;
         var noBrowser = false;
+        var outputFormat = CliOutputFormat.Auto;
         var positionals = new List<string>();
 
         for (var i = 0; i < rest.Length; i++)
@@ -369,6 +450,12 @@ public static class CliArguments
             {
                 if (error is not null) return new CliParseResult(null, error);
                 settingsPath = rawSettings;
+                continue;
+            }
+
+            if (TryReadOutputFormatFlag(token, ref outputFormat, out var formatError))
+            {
+                if (formatError is not null) return new CliParseResult(null, formatError);
                 continue;
             }
 
@@ -414,7 +501,8 @@ public static class CliArguments
                 StrictIsrc: false,
                 DryRun: false,
                 AuthProvider: provider,
-                NoBrowser: noBrowser),
+                NoBrowser: noBrowser,
+                OutputFormat: outputFormat),
             null);
     }
 
@@ -449,15 +537,22 @@ public static class CliArguments
             kind = CliCommandKind.ConfigUnset;
             expectedPositionals = 1;
         }
+        else if (string.Equals(sub, "models", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = CliCommandKind.ConfigModels;
+            expectedPositionals = 0;
+        }
         else
         {
-            return new CliParseResult(null, $"Unknown config subcommand '{sub}'. Use 'config path', 'config set', 'config unset', or 'config show'.");
+            return new CliParseResult(null, $"Unknown config subcommand '{sub}'. Use 'config path', 'config set', 'config unset', 'config show', or 'config models'.");
         }
 
         var rest = args[1..];
         string? settingsPath = null;
         var fromStdin = false;
+        var configFallback = false;
         var endOfOptions = false;
+        var outputFormat = CliOutputFormat.Auto;
         var positionals = new List<string>();
 
         bool IsSecretValueContext() =>
@@ -489,9 +584,21 @@ public static class CliArguments
                     continue;
                 }
 
+                if (TryReadOutputFormatFlag(token, ref outputFormat, out var formatError))
+                {
+                    if (formatError is not null) return new CliParseResult(null, formatError);
+                    continue;
+                }
+
                 if (kind == CliCommandKind.ConfigSet && string.Equals(token, "--stdin", StringComparison.OrdinalIgnoreCase))
                 {
                     fromStdin = true;
+                    continue;
+                }
+
+                if (kind == CliCommandKind.ConfigModels && string.Equals(token, "--fallback", StringComparison.OrdinalIgnoreCase))
+                {
+                    configFallback = true;
                     continue;
                 }
 
@@ -548,13 +655,16 @@ public static class CliArguments
                 DryRun: false,
                 ConfigKey: key,
                 ConfigValue: value,
-                ConfigFromStdin: fromStdin),
+                ConfigFromStdin: fromStdin,
+                ConfigFallback: configFallback,
+                OutputFormat: outputFormat),
             null);
     }
 
     private static CliParseResult ParseCheckSettings(string[] args)
     {
         string? settingsPath = null;
+        var outputFormat = CliOutputFormat.Auto;
         for (var i = 0; i < args.Length; i++)
         {
             var token = args[i];
@@ -565,6 +675,12 @@ public static class CliArguments
             {
                 if (error is not null) return new CliParseResult(null, error);
                 settingsPath = value;
+                continue;
+            }
+
+            if (TryReadOutputFormatFlag(token, ref outputFormat, out var formatError))
+            {
+                if (formatError is not null) return new CliParseResult(null, formatError);
                 continue;
             }
 
@@ -580,7 +696,8 @@ public static class CliArguments
                 SettingsPath: settingsPath,
                 RemoveDone: false,
                 StrictIsrc: false,
-                DryRun: false),
+                DryRun: false,
+                OutputFormat: outputFormat),
             null);
     }
 
@@ -605,6 +722,7 @@ public static class CliArguments
         var includeOwned = false;
         var tagFromInput = false;
         var endOfOptions = false;
+        var outputFormat = CliOutputFormat.Auto;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -752,6 +870,12 @@ public static class CliArguments
                     continue;
                 }
 
+                if (TryReadOutputFormatFlag(token, ref outputFormat, out var formatError))
+                {
+                    if (formatError is not null) return new CliParseResult(null, formatError);
+                    continue;
+                }
+
                 if (token.StartsWith('-'))
                     return new CliParseResult(null, $"Unknown option '{token}' for download.");
             }
@@ -794,7 +918,8 @@ public static class CliArguments
                 DurationMs: durationMs,
                 DownloadUrls: urls.Count > 0 ? urls : null,
                 InputFile: inputFile,
-                ExplicitSources: explicitSources),
+                ExplicitSources: explicitSources,
+                OutputFormat: outputFormat),
             null);
     }
 
@@ -807,6 +932,7 @@ public static class CliArguments
         var allowLossy = false;
         var preferYtdlp = false;
         var strictIsrc = false;
+        var outputFormat = CliOutputFormat.Auto;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -873,6 +999,14 @@ public static class CliArguments
                 continue;
             }
 
+            if (TryReadOutputFormatFlag(token, ref outputFormat, out var formatError))
+            {
+                if (formatError is not null) return new CliParseResult(null, formatError);
+                if (outputFormat == CliOutputFormat.Pretty)
+                    return new CliParseResult(null, "The 'stream' command emits strict JSON only and does not support --pretty.");
+                continue;
+            }
+
             return new CliParseResult(null, $"Unknown option '{token}' for stream.");
         }
 
@@ -892,7 +1026,8 @@ public static class CliArguments
                 AllowLossy: allowLossy,
                 IncludeOwned: false,
                 PreferYtdlp: preferYtdlp,
-                YtdlpPath: ytdlpPath),
+                YtdlpPath: ytdlpPath,
+                OutputFormat: outputFormat),
             null);
     }
 
@@ -906,6 +1041,7 @@ public static class CliArguments
         string? settingsPath = null;
         var limit = 10;
         var endOfOptions = false;
+        var outputFormat = CliOutputFormat.Auto;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -982,6 +1118,12 @@ public static class CliArguments
                 continue;
             }
 
+            if (TryReadOutputFormatFlag(token, ref outputFormat, out var formatError))
+            {
+                if (formatError is not null) return new CliParseResult(null, formatError);
+                continue;
+            }
+
             if (!token.StartsWith('-'))
             {
                 query = string.IsNullOrWhiteSpace(query) ? token : $"{query} {token}";
@@ -1013,7 +1155,8 @@ public static class CliArguments
                 Title: title,
                 Artist: artist,
                 Album: album,
-                Limit: limit),
+                Limit: limit,
+                OutputFormat: outputFormat),
             null);
     }
 
@@ -1027,6 +1170,7 @@ public static class CliArguments
         int? durationMs = null;
         string? settingsPath = null;
         var strictIsrc = false;
+        var outputFormat = CliOutputFormat.Auto;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -1096,6 +1240,12 @@ public static class CliArguments
                 continue;
             }
 
+            if (TryReadOutputFormatFlag(token, ref outputFormat, out var formatError))
+            {
+                if (formatError is not null) return new CliParseResult(null, formatError);
+                continue;
+            }
+
             return new CliParseResult(null, $"Unknown option '{token}' for match.");
         }
 
@@ -1113,7 +1263,8 @@ public static class CliArguments
                 Artist: artist,
                 Album: album,
                 Isrc: isrc,
-                DurationMs: durationMs),
+                DurationMs: durationMs,
+                OutputFormat: outputFormat),
             null);
     }
 
@@ -1158,6 +1309,7 @@ public static class CliArguments
     {
         IReadOnlyList<string> sources = DefaultPlaylistSources;
         string? settingsPath = null;
+        var outputFormat = CliOutputFormat.Auto;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -1181,6 +1333,12 @@ public static class CliArguments
                 continue;
             }
 
+            if (TryReadOutputFormatFlag(token, ref outputFormat, out var formatError))
+            {
+                if (formatError is not null) return new CliParseResult(null, formatError);
+                continue;
+            }
+
             return new CliParseResult(null, $"Unknown option '{token}' for playlists list.");
         }
 
@@ -1193,7 +1351,8 @@ public static class CliArguments
                 SettingsPath: settingsPath,
                 RemoveDone: false,
                 StrictIsrc: false,
-                DryRun: false),
+                DryRun: false,
+                OutputFormat: outputFormat),
             null);
     }
 
@@ -1205,6 +1364,7 @@ public static class CliArguments
         string? name = null;
         string? settingsPath = null;
         var jsonLines = false;
+        var outputFormat = CliOutputFormat.Auto;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -1253,8 +1413,17 @@ public static class CliArguments
                 continue;
             }
 
+            if (TryReadOutputFormatFlag(token, ref outputFormat, out var formatError))
+            {
+                if (formatError is not null) return new CliParseResult(null, formatError);
+                continue;
+            }
+
             return new CliParseResult(null, $"Unknown option '{token}' for playlists tracks.");
         }
+
+        if (jsonLines && outputFormat == CliOutputFormat.Pretty)
+            return new CliParseResult(null, "Cannot combine --pretty with --jsonl.");
 
         if (url is not null && (source is not null || id is not null))
             return new CliParseResult(null, "Use either --url or --source with --id, not both.");
@@ -1276,7 +1445,8 @@ public static class CliArguments
                 PlaylistSource: source,
                 PlaylistId: id,
                 PlaylistName: name,
-                JsonLines: jsonLines),
+                JsonLines: jsonLines,
+                OutputFormat: outputFormat),
             null);
     }
 
@@ -1303,6 +1473,7 @@ public static class CliArguments
     {
         string? ytdlpPath = null;
         string? settingsPath = null;
+        var outputFormat = CliOutputFormat.Auto;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -1324,6 +1495,12 @@ public static class CliArguments
                 continue;
             }
 
+            if (TryReadOutputFormatFlag(token, ref outputFormat, out var formatError))
+            {
+                if (formatError is not null) return new CliParseResult(null, formatError);
+                continue;
+            }
+
             return new CliParseResult(null, $"Unknown option '{token}' for update-ytdlp.");
         }
 
@@ -1337,7 +1514,8 @@ public static class CliArguments
                 RemoveDone: false,
                 StrictIsrc: false,
                 DryRun: false,
-                YtdlpPath: ytdlpPath),
+                YtdlpPath: ytdlpPath,
+                OutputFormat: outputFormat),
             null);
     }
 
@@ -1367,7 +1545,7 @@ public static class CliArguments
         "--remove-done", "--strict-isrc", "--include-owned", "--dry-run", "--tag-from-input",
         "--input", "--url", "--title", "--artist", "--album", "--isrc", "--duration-ms",
         "--prefer-ytdlp", "--ytdlp", "--source", "--id", "--name", "--jsonl",
-        "--query", "--limit", "--stdin", "--no-browser",
+        "--query", "--limit", "--stdin", "--no-browser", "--json", "--pretty",
     };
 
     private static bool IsKnownOptionToken(string token)

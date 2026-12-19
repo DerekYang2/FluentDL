@@ -82,6 +82,7 @@ public sealed partial class ConversionComparisonRow : UserControl
     }
 
     public static Visibility RollbackVisibility(bool canRollback) => canRollback ? Visibility.Visible : Visibility.Collapsed;
+    public static Visibility LlmBadgeVisibility(bool usedLlm) => usedLlm ? Visibility.Visible : Visibility.Collapsed;
     public static Visibility NormalNoteVisibility(string? note, bool isCaution) =>
         !string.IsNullOrWhiteSpace(note) && !isCaution ? Visibility.Visible : Visibility.Collapsed;
     public static Visibility CautionNoteVisibility(string? note, bool isCaution) =>

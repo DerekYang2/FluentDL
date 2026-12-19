@@ -69,9 +69,20 @@ public sealed class CliSettingsServiceTests : IDisposable
         Assert.True(report.YoutubeAvailable);
         Assert.True(report.HasDownloadDirectory);
         Assert.True(report.FfmpegAvailable);
+        Assert.False(report.LlmMatching);
         Assert.DoesNotContain("super-secret", serialized, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("mutated-in-memory", serialized, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("998877", serialized, StringComparison.OrdinalIgnoreCase);
+
+        // Enabling valid LLM fallback config flips LlmMatching without leaking the API key.
+        await settings.SaveSettingAsync(SettingKeys.LlmMatchEnabled, true);
+        await settings.SaveSettingAsync(SettingKeys.LlmMatchEndpoint, "https://api.groq.com/openai/v1");
+        await settings.SaveSettingAsync(SettingKeys.LlmMatchModel, "llama-3.3-70b-versatile");
+        await settings.SaveSettingAsync(SettingKeys.LlmMatchApiKey, "super-secret-llm-api-key");
+        var llmReport = await settings.BuildCheckReportAsync(ffmpegAvailable: true);
+        var llmSerialized = JsonSerializer.Serialize(llmReport);
+        Assert.True(llmReport.LlmMatching);
+        Assert.DoesNotContain("super-secret-llm-api-key", llmSerialized, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

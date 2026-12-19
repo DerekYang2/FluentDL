@@ -144,18 +144,25 @@ internal static class QueueConversionRollback
                 keys.Add(QueueTrackReplacement.KeyOf(insert.Row));
                 rows.Insert(InsertionIndex(rows, insert.Row), insert.Row);
                 var insertEntries = allEntries ?? new[] { plan.Entry };
-                if (plan.Entry.ActiveDisplacedRows.Count > 0 && plan.Entry.AfterQueueRow is { } insertAfter)
+                if (plan.Entry.AfterQueueRow is { } insertAfter)
                 {
-                    var targetKey = QueueTrackReplacement.KeyOf(insertAfter);
-                    var liveOwner = insertEntries.FirstOrDefault(other =>
-                        !ReferenceEquals(other, plan.Entry)
-                        && !other.IsRolledBack
-                        && !other.AfterRowRemovedByUser
-                        && other.AfterQueueRow is { } otherAfter
-                        && QueueTrackReplacement.KeyOf(otherAfter) == targetKey
-                        && rows.Any(r => ReferenceEquals(r, otherAfter)));
-                    if (liveOwner != null)
-                        TransferDisplacedRows(plan.Entry, liveOwner);
+                    if (plan.Entry.ActiveDisplacedRows.Count > 0)
+                    {
+                        var targetKey = QueueTrackReplacement.KeyOf(insertAfter);
+                        var liveOwner = insertEntries.FirstOrDefault(other =>
+                            !ReferenceEquals(other, plan.Entry)
+                            && !other.IsRolledBack
+                            && !other.AfterRowRemovedByUser
+                            && other.AfterQueueRow is { } otherAfter
+                            && QueueTrackReplacement.KeyOf(otherAfter) == targetKey
+                            && rows.Any(r => ReferenceEquals(r, otherAfter)));
+                        if (liveOwner != null)
+                            TransferDisplacedRows(plan.Entry, liveOwner);
+                    }
+                    // This rolled-back entry's AfterQueueRow is no longer an active conversion result; purge it from
+                    // every entry's ActiveDisplacedRows so dropping this entry later can never resurrect it as pre-existing.
+                    foreach (var other in insertEntries)
+                        other.ActiveDisplacedRows.RemoveAll(row => ReferenceEquals(row, insertAfter));
                 }
                 plan.Entry.ActiveDisplacedRows.Clear();
                 plan.Entry.AfterRowRemovedByUser = false;
@@ -167,12 +174,19 @@ internal static class QueueConversionRollback
                 replace.Entry.ActiveDisplacedRows.Clear();
                 if (!replace.TargetRolledBack)
                 {
-                    // Record rows displaced during this Redo and inherit any displaced pre-existing rows owned by displaced conversion entries.
+                    // Record rows displaced or retained during this Redo and inherit any displaced pre-existing rows owned by displaced conversion entries.
                     var replaceEntries = allEntries ?? new[] { plan.Entry };
+                    if (replace.ReplacePlan.KeepIndex != replace.ReplacePlan.ReplacedIndex
+                        && !replace.Entry.KnownDisplacedRows.Any(existing => ReferenceEquals(existing, replace.ReplacePlan.Retained)))
+                    {
+                        replace.Entry.KnownDisplacedRows.Add(replace.ReplacePlan.Retained);
+                    }
                     foreach (var displaced in replace.ReplacePlan.DisplacedRows)
                     {
                         if (!replace.Entry.ActiveDisplacedRows.Any(existing => ReferenceEquals(existing, displaced)))
                             replace.Entry.ActiveDisplacedRows.Add(displaced);
+                        if (!replace.Entry.KnownDisplacedRows.Any(existing => ReferenceEquals(existing, displaced)))
+                            replace.Entry.KnownDisplacedRows.Add(displaced);
                         foreach (var other in replaceEntries)
                         {
                             if (ReferenceEquals(other, replace.Entry) || !ReferenceEquals(other.AfterQueueRow, displaced))
@@ -199,7 +213,25 @@ internal static class QueueConversionRollback
                 var inheritingEntry = entriesList.FirstOrDefault(item =>
                     !ReferenceEquals(item, plan.Entry) && ReferenceEquals(item.AfterQueueRow, handoff.HandoffRow));
                 if (inheritingEntry != null)
+                {
                     TransferDisplacedRows(plan.Entry, inheritingEntry, excludeRow: handoff.HandoffRow);
+                }
+                else
+                {
+                    // When handing off to a pre-existing row, record it on all surviving siblings targeting the same key
+                    // (including already rolled-back siblings) so Redo still recognizes it even if plan.Entry is later dropped.
+                    var handoffKey = QueueTrackReplacement.KeyOf(handoff.HandoffRow);
+                    foreach (var sibling in entriesList)
+                    {
+                        if (ReferenceEquals(sibling, plan.Entry) || sibling.AfterRowRemovedByUser || sibling.AfterQueueRow == null)
+                            continue;
+                        if (QueueTrackReplacement.KeyOf(sibling.AfterQueueRow) == handoffKey
+                            && !sibling.KnownDisplacedRows.Any(existing => ReferenceEquals(existing, handoff.HandoffRow)))
+                        {
+                            sibling.KnownDisplacedRows.Add(handoff.HandoffRow);
+                        }
+                    }
+                }
                 // The handed-off row is live in the queue again, so remove it from active displacement lists.
                 foreach (var item in entriesList)
                     item.ActiveDisplacedRows.RemoveAll(row => ReferenceEquals(row, handoff.HandoffRow));
@@ -223,10 +255,13 @@ internal static class QueueConversionRollback
     {
         foreach (var displaced in from.ActiveDisplacedRows)
         {
-            if ((excludeRow != null && ReferenceEquals(displaced, excludeRow))
-                || to.ActiveDisplacedRows.Any(existing => ReferenceEquals(existing, displaced)))
+            if (excludeRow != null && ReferenceEquals(displaced, excludeRow))
                 continue;
-            to.ActiveDisplacedRows.Add(displaced);
+            if (!to.ActiveDisplacedRows.Any(existing => ReferenceEquals(existing, displaced)))
+                to.ActiveDisplacedRows.Add(displaced);
+            // Remember inherited displaced rows on the recipient too so Redo still recognizes them even if `from` is later dropped.
+            if (!to.KnownDisplacedRows.Any(existing => ReferenceEquals(existing, displaced)))
+                to.KnownDisplacedRows.Add(displaced);
         }
     }
 

@@ -101,6 +101,35 @@
                 Item="{x:Bind Entry.Item, Mode=OneWay}" />
             <StackPanel Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" Spacing="2">
                 <StackPanel HorizontalAlignment="Right" Orientation="Horizontal" Spacing="5">
+                    <Border
+                        Padding="5,1"
+                        VerticalAlignment="Center"
+                        AutomationProperties.AutomationId="ConversionLlmBadge"
+                        AutomationProperties.Name="Matched using LLM fallback"
+                        Background="{ThemeResource SubtleFillColorSecondaryBrush}"
+                        BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="4"
+                        ToolTipService.ToolTip="Matched using LLM fallback"
+                        Visibility="{x:Bind views:ConversionComparisonRow.LlmBadgeVisibility(Entry.UsedLlm), Mode=OneWay, FallbackValue=Collapsed}">
+                        <StackPanel Orientation="Horizontal" Spacing="4">
+                            <Viewbox
+                                Width="11"
+                                Height="11"
+                                VerticalAlignment="Center">
+                                <Path
+                                    Data="M 8,5 Q 8,11.5 14.5,11.5 Q 8,11.5 8,18 Q 8,11.5 1.5,11.5 Q 8,11.5 8,5 Z M 15,1.5 Q 15,4.5 18,4.5 Q 15,4.5 15,7.5 Q 15,4.5 12,4.5 Q 15,4.5 15,1.5 Z"
+                                    Fill="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                    Stretch="Uniform" />
+                            </Viewbox>
+                            <TextBlock
+                                VerticalAlignment="Center"
+                                FontSize="10"
+                                FontWeight="SemiBold"
+                                Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                Text="LLM" />
+                        </StackPanel>
+                    </Border>
                     <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="{x:Bind views:ConversionComparisonRow.SourceBrush(Entry.Item), Mode=OneWay}" />
                     <TextBlock
                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"

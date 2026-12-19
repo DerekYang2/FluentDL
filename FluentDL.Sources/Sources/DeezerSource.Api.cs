@@ -736,6 +736,32 @@ internal sealed partial class DeezerSource
         return IsReadableTrack(track) ? GetTrackFromJsonElement(track) : null;
     }
 
+    private async Task<IReadOnlyList<SongSearchObject>> SearchPlayableCandidatesForLlmAsync(string query, int limit, CancellationToken token)
+    {
+        var fetchLimit = Math.Min(Math.Max(limit * 3, limit), 25);
+        var jsonObject = await restClient.FetchJsonElement(PlainSearchRequest(query) + $"&limit={fetchLimit}", token);
+        if (jsonObject.ValueKind != JsonValueKind.Object
+            || !jsonObject.TryGetProperty("data", out var dataElement)
+            || dataElement.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+
+        var results = new List<SongSearchObject>(limit);
+        foreach (var track in dataElement.EnumerateArray())
+        {
+            token.ThrowIfCancellationRequested();
+            if (!IsReadableTrack(track)) continue;
+            var preview = GetTrackPreview(track);
+            if (preview.Id.Length > 0)
+            {
+                results.Add(preview);
+                if (results.Count >= limit) break;
+            }
+        }
+        return results;
+    }
+
     public async Task<AlbumSearchObject?> GetAlbum(string albumId, CancellationToken token = default)
     {
         var jsonObject = await restClient.FetchJsonElement("album/" + albumId, token);

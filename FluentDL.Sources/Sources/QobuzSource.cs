@@ -2,6 +2,7 @@ using FluentDL.Contracts.Sources;
 using FluentDL.Core.Contracts.Services;
 using FluentDL.Core.Sources;
 using FluentDL.Models;
+using FluentDL.Services.Matching;
 using FluentDL.Services.Playlists;
 
 namespace FluentDL.Services.Sources;
@@ -12,12 +13,15 @@ internal sealed partial class QobuzSource : ISourceSession, ISearchSource, ILink
 
     private readonly ILocalSettingsService settings;
     private readonly QobuzPlaylistClient playlists;
+    private readonly ILlmTrackMatcher? llmMatcher;
 
-    public QobuzSource(ILocalSettingsService settings) : this(settings, null) { }
+    public QobuzSource(ILocalSettingsService settings, ILlmTrackMatcher? llmMatcher = null)
+        : this(settings, playlistClient: null, llmMatcher: llmMatcher) { }
 
-    internal QobuzSource(ILocalSettingsService settings, QobuzPlaylistClient? playlistClient)
+    internal QobuzSource(ILocalSettingsService settings, QobuzPlaylistClient? playlistClient, ILlmTrackMatcher? llmMatcher = null)
     {
         this.settings = settings;
+        this.llmMatcher = llmMatcher;
         playlists = playlistClient ?? new QobuzPlaylistClient(() => IsInitialized && loginResult != null && !string.IsNullOrEmpty(apiService.UserAuthToken)
             ? new(apiService.AppId, apiService.UserAuthToken, apiService, loginResult.User.Id.ToString()) : null);
     }
@@ -83,8 +87,28 @@ internal sealed partial class QobuzSource : ISourceSession, ISearchSource, ILink
         return request.IsFirstPage ? AddTracksFromLink(results, url, token, status, request.AlbumMode) : Task.CompletedTask;
     }
 
-    public Task<MatchResult> FindEquivalentAsync(SongSearchObject song, string? isrc, CancellationToken token, bool isrcOnly = false) =>
-        CallbackResults.Match(callback => GetQobuzTrack(song, isrc, token, callback, isrcOnly));
+    public async Task<MatchResult> FindEquivalentAsync(SongSearchObject song, string? isrc, CancellationToken token, bool isrcOnly = false)
+    {
+        var result = await CallbackResults.Match(callback => GetQobuzTrack(song, isrc, token, callback, isrcOnly));
+        if (isrcOnly || !IsInitialized || result.Kind != MatchKind.NotFound || llmMatcher == null)
+            return result;
+
+        try
+        {
+            var matched = await llmMatcher.MatchAsync(
+                song,
+                Descriptor.Id,
+                Descriptor.DisplayName,
+                SearchPlayableCandidatesForLlmAsync,
+                HydrateTrackForLlmAsync,
+                token);
+            return matched != null ? new MatchResult(matched, MatchKind.Close, UsedLlm: true) : result;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return new MatchResult(null, MatchKind.NotReported);
+        }
+    }
 
     public Task<string> DownloadAsync(SongSearchObject track, string pathWithoutExtension, DownloadRequest request, IProgress<ProgressData>? progress)
     {

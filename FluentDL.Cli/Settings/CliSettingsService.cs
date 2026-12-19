@@ -8,6 +8,7 @@ using System.Text.Json.Serialization;
 using FluentDL.Core.Contracts.Services;
 using FluentDL.Core.Sources;
 using FluentDL.Services;
+using FluentDL.Services.Matching;
 using FluentDL.Services.Tidal;
 using Newtonsoft.Json;
 #if WINDOWS
@@ -27,6 +28,7 @@ public static class CliSettingKeys
     public const string ReplayGainAutoApply = "replaygain_auto_apply";
     public const string ReplayGainOffset = "replaygain_offset";
     public const string ReplayGainPreventClipping = "replaygain_prevent_clipping";
+    public const string OutputFormat = "cli_output_format";
 }
 
 public static class SettingsSourceKinds
@@ -63,7 +65,8 @@ public sealed record CheckSettingsReport(
     [property: JsonPropertyName("hasDownloadDirectory")] bool HasDownloadDirectory,
     [property: JsonPropertyName("ffmpegAvailable")] bool FfmpegAvailable,
     [property: JsonPropertyName("environmentOverrides")] IReadOnlyList<string>? EnvironmentOverrides = null,
-    [property: JsonPropertyName("overlayPath"), System.Text.Json.Serialization.JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? OverlayPath = null);
+    [property: JsonPropertyName("overlayPath"), System.Text.Json.Serialization.JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? OverlayPath = null,
+    [property: JsonPropertyName("llmMatching")] bool LlmMatching = false);
 
 /// <summary>
 /// Read-only <see cref="ILocalSettingsService"/> for <c>fluentdl-cli</c> that loads FluentDL's JSON-encoded settings
@@ -716,6 +719,20 @@ public sealed class CliSettingsService : ILocalSettingsService
         var downloadDir = await ReadSettingAsync<string>(CliSettingKeys.DownloadDirectory);
         var hasDownloadDir = !string.IsNullOrWhiteSpace(downloadDir);
 
+        var fbEndpoint = await ReadSettingAsync<string>(SettingKeys.LlmMatchFallbackEndpoint) ?? string.Empty;
+        var fbApiKey = await ReadSettingAsync<string>(SettingKeys.LlmMatchFallbackApiKey) ?? string.Empty;
+        var fbModel = await ReadSettingAsync<string>(SettingKeys.LlmMatchFallbackModel) ?? string.Empty;
+        var fallbackLlm = !string.IsNullOrWhiteSpace(fbEndpoint) || !string.IsNullOrWhiteSpace(fbApiKey) || !string.IsNullOrWhiteSpace(fbModel)
+            ? new LlmProviderConfig(fbEndpoint, fbApiKey, fbModel)
+            : null;
+        var llmSettings = new LlmMatchSettings(
+            Enabled: await ReadSettingAsync<bool>(SettingKeys.LlmMatchEnabled),
+            Endpoint: await ReadSettingAsync<string>(SettingKeys.LlmMatchEndpoint) ?? string.Empty,
+            ApiKey: await ReadSettingAsync<string>(SettingKeys.LlmMatchApiKey) ?? string.Empty,
+            Model: await ReadSettingAsync<string>(SettingKeys.LlmMatchModel) ?? string.Empty,
+            Fallback: fallbackLlm);
+        var hasLlmMatching = LlmMatchGuardrails.IsConfigured(llmSettings);
+
         return new CheckSettingsReport(
             Loaded: IsLoaded,
             Source: SourceKind,
@@ -733,7 +750,8 @@ public sealed class CliSettingsService : ILocalSettingsService
             HasDownloadDirectory: hasDownloadDir,
             FfmpegAvailable: ffmpegAvailable,
             EnvironmentOverrides: EnvironmentOverrides,
-            OverlayPath: OverlayPath);
+            OverlayPath: OverlayPath,
+            LlmMatching: hasLlmMatching);
     }
 
     public override string ToString() => $"CliSettingsService {{ Source = {SourceKind}, Values = (hidden) }}";

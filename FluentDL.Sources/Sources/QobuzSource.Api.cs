@@ -858,6 +858,26 @@ internal sealed partial class QobuzSource
     private static bool IsAvailableConversionTrack(Track? track) =>
         track is { Id: > 0, Streamable: true, Displayable: true };
 
+    private async Task<IReadOnlyList<SongSearchObject>> SearchPlayableCandidatesForLlmAsync(string query, int limit, CancellationToken token)
+    {
+        var fetchLimit = Math.Min(Math.Max(limit * 2, limit), 25);
+        var results = new List<SongSearchObject>(limit);
+        await foreach (var track in ApiSearch<Track>(query, limit: fetchLimit, cancellationToken: token))
+        {
+            token.ThrowIfCancellationRequested();
+            if (!IsAvailableConversionTrack(track)) continue;
+            results.Add(ConvertSongSearchObject(track));
+            if (results.Count >= limit) break;
+        }
+        return results;
+    }
+
+    private async Task<SongSearchObject?> HydrateTrackForLlmAsync(string trackId, CancellationToken token)
+    {
+        var candidate = await GetCatalogAsync<Track>("track/get?track_id=" + Uri.EscapeDataString(trackId), token);
+        return IsAvailableConversionTrack(candidate) ? ConvertSongSearchObject(candidate!) : null;
+    }
+
     public string? GetPreviewUri(string trackId)
     {
         try

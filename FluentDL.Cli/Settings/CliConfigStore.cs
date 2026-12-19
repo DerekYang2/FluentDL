@@ -2,7 +2,9 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using FluentDL.Cli.Output;
 using FluentDL.Core.Sources;
+using FluentDL.Services.Matching;
 using Newtonsoft.Json;
 
 namespace FluentDL.Cli.Settings;
@@ -12,6 +14,8 @@ public enum CliConfigValueKind
     String,
     Path,
     Boolean,
+    EndpointUrl,
+    OutputFormat,
 }
 
 /// <summary>A key accepted by <c>fluentdl-cli config set/unset</c>.</summary>
@@ -64,6 +68,14 @@ public static class CliConfigStore
         new("file-wildcard", CliSettingKeys.FileWildcard, CliConfigValueKind.String, IsSecret: false, null),
         new("subfolders", CliSettingKeys.Subfolders, CliConfigValueKind.Boolean, IsSecret: false, null),
         new("replaygain", CliSettingKeys.ReplayGainAutoApply, CliConfigValueKind.Boolean, IsSecret: false, null),
+        new("output", CliSettingKeys.OutputFormat, CliConfigValueKind.OutputFormat, IsSecret: false, CliOutputResolver.OutputEnvironmentVariable),
+        new("llm-match-enabled", SettingKeys.LlmMatchEnabled, CliConfigValueKind.Boolean, IsSecret: false, "FLUENTDL_LLM_MATCH_ENABLED"),
+        new("llm-match-endpoint", SettingKeys.LlmMatchEndpoint, CliConfigValueKind.EndpointUrl, IsSecret: false, "FLUENTDL_LLM_MATCH_ENDPOINT"),
+        new("llm-match-model", SettingKeys.LlmMatchModel, CliConfigValueKind.String, IsSecret: false, "FLUENTDL_LLM_MATCH_MODEL"),
+        new("llm-match-api-key", SettingKeys.LlmMatchApiKey, CliConfigValueKind.String, IsSecret: true, "FLUENTDL_LLM_MATCH_API_KEY"),
+        new("llm-match-fallback-endpoint", SettingKeys.LlmMatchFallbackEndpoint, CliConfigValueKind.EndpointUrl, IsSecret: false, "FLUENTDL_LLM_MATCH_FALLBACK_ENDPOINT"),
+        new("llm-match-fallback-model", SettingKeys.LlmMatchFallbackModel, CliConfigValueKind.String, IsSecret: false, "FLUENTDL_LLM_MATCH_FALLBACK_MODEL"),
+        new("llm-match-fallback-api-key", SettingKeys.LlmMatchFallbackApiKey, CliConfigValueKind.String, IsSecret: true, "FLUENTDL_LLM_MATCH_FALLBACK_API_KEY"),
     ];
 
     public static readonly IReadOnlyList<CliEnvironmentOverride> EnvironmentOverrides = Keys
@@ -194,6 +206,25 @@ public static class CliConfigStore
                     error = $"Invalid path: {ex.Message}";
                     return false;
                 }
+
+            case CliConfigValueKind.EndpointUrl:
+                var resolvedEndpoint = LlmMatchGuardrails.ResolvePresetOrEndpoint(trimmed);
+                if (!LlmMatchGuardrails.TryNormalizeEndpoint(resolvedEndpoint, out _, out _, out var endpointError))
+                {
+                    error = endpointError ?? "Invalid endpoint URL.";
+                    return false;
+                }
+                encoded = JsonConvert.SerializeObject(resolvedEndpoint);
+                return true;
+
+            case CliConfigValueKind.OutputFormat:
+                if (!CliOutputResolver.TryParseFormat(trimmed, out var parsedFormat, out var formatError))
+                {
+                    error = formatError;
+                    return false;
+                }
+                encoded = JsonConvert.SerializeObject(CliOutputResolver.FormatName(parsedFormat));
+                return true;
 
             default:
                 encoded = JsonConvert.SerializeObject(trimmed);

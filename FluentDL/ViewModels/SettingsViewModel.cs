@@ -93,6 +93,16 @@ public partial class SettingsViewModel : ObservableRecipient
         AlbumSubfolderWildcard = "album_subfolder_wildcard",
         FileWildcard = "file_naming_wildcard";
 
+    // Optional LLM fallback matching settings
+    public static readonly string
+        LlmMatchEnabled = SettingKeys.LlmMatchEnabled,
+        LlmMatchEndpoint = SettingKeys.LlmMatchEndpoint,
+        LlmMatchApiKey = SettingKeys.LlmMatchApiKey,
+        LlmMatchModel = SettingKeys.LlmMatchModel,
+        LlmMatchFallbackEndpoint = SettingKeys.LlmMatchFallbackEndpoint,
+        LlmMatchFallbackApiKey = SettingKeys.LlmMatchFallbackApiKey,
+        LlmMatchFallbackModel = SettingKeys.LlmMatchFallbackModel;
+
     // The same service App registers, through SourceServices, so code that reads settings (downloads, lyrics) also
     // runs in the characterization test host, which supplies its own settings store.
     private static ILocalSettingsService localSettings => SourceServices.Settings;
@@ -207,6 +217,13 @@ public partial class SettingsViewModel : ObservableRecipient
         await SaveSettingsAsyncIfNull<bool?>(ReplayGainAlbumDownloads, false);
         await SaveSettingsAsyncIfNull<double?>(ReplayGainOffset, 0.0);
         await SaveSettingsAsyncIfNull<bool?>(ReplayGainPreventClipping, false);
+        await SaveSettingsAsyncIfNull<bool?>(LlmMatchEnabled, false);
+        await SaveSettingsAsyncIfNull<string?>(LlmMatchEndpoint, "");
+        await SaveSettingsAsyncIfNull<string?>(LlmMatchApiKey, "");
+        await SaveSettingsAsyncIfNull<string?>(LlmMatchModel, "");
+        await SaveSettingsAsyncIfNull<string?>(LlmMatchFallbackEndpoint, "");
+        await SaveSettingsAsyncIfNull<string?>(LlmMatchFallbackApiKey, "");
+        await SaveSettingsAsyncIfNull<string?>(LlmMatchFallbackModel, "");
         await SaveSettingsAsyncIfNull<bool?>(FirstRun, false);
     }
 
