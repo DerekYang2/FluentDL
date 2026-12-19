@@ -24,7 +24,7 @@ fluentdl-cli check-settings --json
 fluentdl-cli auth status --json
 ```
 
-- `sources.qobuz`, `sources.tidal`, `sources.deezer`, `sources.spotify`, `sources.spotifyUser`, `llmMatching`, and `ffmpegAvailable` report what is ready.
+- `sources.qobuz`, `sources.tidal`, `sources.deezer`, `sources.spotify`, `sources.spotifyUser`, `ffmpegAvailable`, and `llmMatching` report what is ready.
 - Never print raw credentials or read `settings.json` directly into conversation output.
 
 ## Sign-in and configuration
@@ -50,7 +50,25 @@ fluentdl-cli config path --json
 Supported environment overrides (applied read-only for one run):
 `FLUENTDL_SETTINGS_PATH`, `FLUENTDL_DEEZER_ARL`, `FLUENTDL_QOBUZ_USER_ID`, `FLUENTDL_QOBUZ_AUTH_TOKEN`, `FLUENTDL_QOBUZ_APP_ID`, `FLUENTDL_QOBUZ_APP_SECRET`, `FLUENTDL_SPOTIFY_CLIENT_ID`, `FLUENTDL_SPOTIFY_CLIENT_SECRET`, `FLUENTDL_TIDAL_CLIENT_ID`, `FLUENTDL_TIDAL_CLIENT_SECRET`, `FLUENTDL_FFMPEG_PATH`, `FLUENTDL_YTDLP_PATH`, `FLUENTDL_DOWNLOAD_DIR`, `FLUENTDL_OUTPUT`, `FLUENTDL_LLM_MATCH_ENABLED`, `FLUENTDL_LLM_MATCH_ENDPOINT`, `FLUENTDL_LLM_MATCH_MODEL`, `FLUENTDL_LLM_MATCH_API_KEY`, `FLUENTDL_LLM_MATCH_FALLBACK_ENDPOINT`, `FLUENTDL_LLM_MATCH_FALLBACK_MODEL`, `FLUENTDL_LLM_MATCH_FALLBACK_API_KEY`.
 
-Optional BYOK AI fallback matching (off by default, skipped under `--strict-isrc`, runs only on deterministic misses): configure `llm-match-endpoint` (accepts preset shorthands `groq`, `gemini`, `openrouter`, `xai`, `openai`, `ollama`, or any OpenAI-compatible URL), `llm-match-model` (single model or comma-separated fallback order), `llm-match-api-key --stdin`, optional `llm-match-fallback-*` backup keys, and `llm-match-enabled true`. Use `fluentdl-cli config models [--fallback]` to list chat models from `/models`.
+## LLM fallback matching (optional)
+
+LLM fallback matching is off by default and runs only when ISRC and standard metadata matching find no result. It never runs with `--strict-isrc`. Configure it with `config set` or `FLUENTDL_LLM_MATCH_*` environment variables:
+
+```bash
+fluentdl-cli config set llm-match-endpoint groq
+fluentdl-cli config set llm-match-api-key --stdin
+fluentdl-cli config models
+fluentdl-cli config set llm-match-model "<primary-model-id>,<fallback-model-id>"
+fluentdl-cli config set llm-match-enabled true
+fluentdl-cli check-settings --json
+```
+
+- Endpoint presets: `groq`, `gemini`, `openrouter`, `xai`, `openai`, `ollama`, or a full OpenAI-compatible base URL.
+- Remote endpoints require HTTPS and an API key. Plain HTTP is allowed only for localhost, so Ollama and LM Studio work without a key.
+- `config models` prints the endpoint's chat model IDs as JSON. Add `--fallback` to query the optional backup provider.
+- `llm-match-model` accepts one model or an ordered comma-separated list tried top to bottom. `llm-match-fallback-endpoint`, `llm-match-fallback-api-key`, and `llm-match-fallback-model` configure the backup provider.
+- `check-settings --json` reports `llmMatching: true` when LLM fallback matching is enabled and at least one provider is configured.
+- Never ask for or print API keys. Save them with `--stdin` or pass them through `FLUENTDL_LLM_MATCH_API_KEY`.
 
 ## Search and match
 
