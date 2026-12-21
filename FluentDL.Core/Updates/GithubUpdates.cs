@@ -73,19 +73,26 @@ public sealed class GithubUpdates(HttpClient http)
             if (final.Scheme != "https" || final.Host is not ("github.com" or "release-assets.githubusercontent.com" or "objects.githubusercontent.com"))
                 throw new InvalidDataException("The download redirected outside GitHub's release hosts.");
             await using (var input = await response.Content.ReadAsStreamAsync(token))
-            await using (var output = new FileStream(zip, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            await using (var output = new FileStream(zip, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, FileOptions.Asynchronous | FileOptions.SequentialScan))
             {
                 using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
                 var buffer = new byte[81920];
                 long count = 0;
                 int read;
+                int reportedPercent = -1;
                 while ((read = await input.ReadAsync(buffer, token)) != 0)
                 {
                     count += read;
                     if (count > update.Size || count > MaxSize) throw new InvalidDataException("The update download exceeds its declared size.");
                     hash.AppendData(buffer, 0, read);
                     await output.WriteAsync(buffer.AsMemory(0, read), token);
-                    progress?.Report((double)count / update.Size * 100);
+                    // Report whole percentages only, so large packages do not flood the UI dispatcher.
+                    var percent = (int)Math.Clamp(count * 100.0 / update.Size, 0, 100);
+                    if (percent != reportedPercent)
+                    {
+                        reportedPercent = percent;
+                        progress?.Report(percent);
+                    }
                 }
                 if (count != update.Size || !Convert.ToHexString(hash.GetHashAndReset()).Equals(update.Sha256, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("The update download failed SHA-256 verification.");
@@ -102,7 +109,7 @@ public sealed class GithubUpdates(HttpClient http)
                 if (entries.Length != 1 || entries[0].FullName != $"{name}/{name}.msix" || entries[0].Length > MaxSize)
                     throw new InvalidDataException("The release archive has an unexpected MSIX layout.");
                 await using var input = entries[0].Open();
-                await using var output = new FileStream(package, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                await using var output = new FileStream(package, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
                 var buffer = new byte[81920];
                 long count = 0;
                 int read;
@@ -115,7 +122,7 @@ public sealed class GithubUpdates(HttpClient http)
                 if (count != entries[0].Length) throw new InvalidDataException("The extracted update is truncated.");
             }
             ValidatePackage(package, installation, update.Version);
-            await using var file = File.OpenRead(package);
+            await using var file = new FileStream(package, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
             var digest = Convert.ToHexString(await SHA256.HashDataAsync(file, token));
             return new(package, digest, file.Length, update.Version, zip, update.Tag);
         }
