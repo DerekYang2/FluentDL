@@ -56,7 +56,7 @@ public static class FluentDLBackendFactory
         services.AddSingleton<ILlmTrackMatcher>(sp => new OpenAiCompatibleLlmTrackMatcher(
             sp.GetRequiredService<ILocalSettingsService>(),
             sp.GetRequiredService<IHttpClientFactory>(),
-            diagnosticWarning: msg => Console.Error.WriteLine($"[fluentdl-cli] Warning: {msg}")));
+            diagnosticWarning: msg => Console.Error.WriteLine($"[fluentdl] Warning: {msg}")));
         services.AddSource<SpotifySource>();
         services.AddSource<QobuzSource>();
         services.AddSource<DeezerSource>();

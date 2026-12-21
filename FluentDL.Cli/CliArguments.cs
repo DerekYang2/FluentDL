@@ -130,26 +130,26 @@ public static class CliArguments
     };
 
     public static string HelpText => """
-        fluentdl-cli - Headless command-line interface for FluentDL
+        fluentdl - Headless command-line interface for FluentDL
 
         Usage:
-          fluentdl-cli download [<url>...] [options]
-          fluentdl-cli stream [options]
-          fluentdl-cli search [<query>] [options]
-          fluentdl-cli match [options]
-          fluentdl-cli playlists list [options]
-          fluentdl-cli playlists tracks [options]
-          fluentdl-cli check-settings [--settings <path>]
-          fluentdl-cli update-ytdlp [--ytdlp <path>] [--settings <path>]
-          fluentdl-cli config path [--settings <path>]
-          fluentdl-cli config set <key> [<value>] [--stdin] [--settings <path>]
-          fluentdl-cli config unset <key> [--settings <path>]
-          fluentdl-cli config show [--settings <path>]
-          fluentdl-cli config models [--fallback] [--settings <path>]
-          fluentdl-cli auth login <tidal|spotify> [--no-browser] [--settings <path>]
-          fluentdl-cli auth logout <tidal|spotify> [--settings <path>]
-          fluentdl-cli auth status [--settings <path>]
-          fluentdl-cli --help
+          fluentdl download [<url>...] [options]
+          fluentdl stream [options]
+          fluentdl search [<query>] [options]
+          fluentdl match [options]
+          fluentdl playlists list [options]
+          fluentdl playlists tracks [options]
+          fluentdl check-settings [--settings <path>]
+          fluentdl update-ytdlp [--ytdlp <path>] [--settings <path>]
+          fluentdl config path [--settings <path>]
+          fluentdl config set <key> [<value>] [--stdin] [--settings <path>]
+          fluentdl config unset <key> [--settings <path>]
+          fluentdl config show [--settings <path>]
+          fluentdl config models [--fallback] [--settings <path>]
+          fluentdl auth login <tidal|spotify> [--no-browser] [--settings <path>]
+          fluentdl auth logout <tidal|spotify> [--settings <path>]
+          fluentdl auth status [--settings <path>]
+          fluentdl --help
 
         Commands:
           download            Download one or more tracks, albums, or playlists by URL, track flags
@@ -280,7 +280,7 @@ public static class CliArguments
           NO_COLOR            Disable ANSI color codes when set to any non-empty value.
 
         Settings:
-          Without --settings, fluentdl-cli reads the file named by FLUENTDL_SETTINGS_PATH, or else the
+          Without --settings, fluentdl reads the file named by FLUENTDL_SETTINGS_PATH, or else the
           CLI settings file and, on Windows, FluentDL's own settings (whichever has the most sign-ins):
             Windows   %APPDATA%\fluentdl-cli\settings.json
             macOS     ~/Library/Application Support/fluentdl-cli/settings.json

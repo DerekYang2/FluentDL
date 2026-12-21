@@ -142,7 +142,7 @@ jobs:
         with:
           dotnet-version: 10.0.x
       # FluentDL's TIDAL app, built into the release (see FluentDL.Sources.csproj). Repository secrets. They're set
-      # only for this step, because fluentdl-cli reads FLUENTDL_TIDAL_CLIENT_ID and FLUENTDL_TIDAL_CLIENT_SECRET at
+      # only for this step, because fluentdl reads FLUENTDL_TIDAL_CLIENT_ID and FLUENTDL_TIDAL_CLIENT_SECRET at
       # run time as overrides.
       - name: Publish
         shell: bash
@@ -194,10 +194,10 @@ jobs:
         shell: bash
         run: |
           dir="$RUNNER_TEMP/publish/$NAME"
-          exe=fluentdl-cli
+          exe=fluentdl
           ffmpeg_rel="Assets/ffmpeg/bin/ffmpeg"
           if [[ "$RID" == win-* ]]; then
-            exe=fluentdl-cli.exe
+            exe=fluentdl.exe
             ffmpeg_rel="Assets/ffmpeg/bin/ffmpeg.exe"
           fi
           required=("$exe" hydrate-plugin.json "$ffmpeg_rel")
@@ -223,8 +223,8 @@ jobs:
         shell: bash
         run: |
           dir="$RUNNER_TEMP/publish/$NAME"
-          exe="$dir/fluentdl-cli"
-          if [[ "$RID" == win-* ]]; then exe="$dir/fluentdl-cli.exe"; fi
+          exe="$dir/fluentdl"
+          if [[ "$RID" == win-* ]]; then exe="$dir/fluentdl.exe"; fi
           if [[ "$RID" == osx-x64 ]] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
             echo "::notice::Rosetta isn't installed on this runner, so the osx-x64 build wasn't started."
             exit 0
@@ -233,7 +233,7 @@ jobs:
           export FLUENTDL_SETTINGS_PATH="$RUNNER_TEMP/smoke-settings.json"
           echo '{}' > "$FLUENTDL_SETTINGS_PATH"
           "$exe" --help > "$RUNNER_TEMP/help.txt"
-          grep -q 'fluentdl-cli config set' "$RUNNER_TEMP/help.txt"
+          grep -q 'fluentdl config set' "$RUNNER_TEMP/help.txt"
           if [[ "$RID" == win-* ]]; then
             "$exe" check-settings | tee "$RUNNER_TEMP/check.json"
           else
@@ -250,7 +250,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/dist"
           cd "$RUNNER_TEMP/publish"
           if [[ "$ARCHIVE" == zip ]]; then
-            # fluentdl-cli.exe sits at the ZIP's root, where the winget manifest expects it. .NET writes the entries
+            # fluentdl.exe sits at the ZIP's root, where the winget manifest expects it. .NET writes the entries
             # with forward slashes, which every unzip tool reads.
             pwsh -NoProfile -Command "Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::CreateFromDirectory('$NAME', '$RUNNER_TEMP/dist/$NAME.zip', [System.IO.Compression.CompressionLevel]::Optimal, \$false)"
           else
@@ -378,15 +378,15 @@ jobs:
             echo ""
             echo "### macOS"
             echo ""
-            echo "The macOS builds aren't notarized. If macOS blocks \`fluentdl-cli\` after a browser download, run \`xattr -dr com.apple.quarantine\` on the extracted folder."
+            echo "The macOS builds aren't notarized. If macOS blocks \`fluentdl\` after a browser download, run \`xattr -dr com.apple.quarantine\` on the extracted folder."
             echo ""
             echo "## Configuration"
             echo ""
-            echo "Set up sign-ins with \`fluentdl-cli auth login tidal|spotify\`, \`fluentdl-cli config set <key> --stdin\`, or \`FLUENTDL_*\` environment variables."
+            echo "Set up sign-ins with \`fluentdl auth login tidal|spotify\`, \`fluentdl config set <key> --stdin\`, or \`FLUENTDL_*\` environment variables."
             echo ""
             echo "## Documentation"
             echo ""
-            echo "See the [CLI docs](https://derekyang2.github.io/FluentDL/cli/), [CLI README](https://github.com/$GH_REPO/blob/master/FluentDL.Cli/README.md), [SKILL.md](https://github.com/$GH_REPO/blob/master/FluentDL.Cli/SKILL.md) (for AI agents), or run \`fluentdl-cli --help\`."
+            echo "See the [CLI docs](https://derekyang2.github.io/FluentDL/cli/), [CLI README](https://github.com/$GH_REPO/blob/master/FluentDL.Cli/README.md), [SKILL.md](https://github.com/$GH_REPO/blob/master/FluentDL.Cli/SKILL.md) (for AI agents), or run \`fluentdl --help\`."
           } > "$notes"
 
           if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then

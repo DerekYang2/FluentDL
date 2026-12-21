@@ -5,7 +5,7 @@ using FluentDL.Cli.Settings;
 namespace FluentDL.Cli.Output;
 
 /// <summary>
-/// Renders human-readable terminal views for every non-streaming <c>fluentdl-cli</c> command.
+/// Renders human-readable terminal views for every non-streaming <c>fluentdl</c> command.
 /// All remote catalog fields are sanitized through <see cref="TerminalText.Sanitize"/> before writing.
 /// </summary>
 internal static class PrettyFormatter
@@ -42,7 +42,7 @@ internal static class PrettyFormatter
         if (report.Sources.Tidal)
             WriteStatusRow(output, s, true, "TIDAL", "signed in (downloads + catalog)");
         else if (report.Sources.TidalCatalog)
-            WriteWarningRow(output, s, "TIDAL", "catalog only (run 'fluentdl-cli auth login tidal' for downloads)");
+            WriteWarningRow(output, s, "TIDAL", "catalog only (run 'fluentdl auth login tidal' for downloads)");
         else
             WriteStatusRow(output, s, false, "TIDAL", "not signed in");
 
@@ -53,7 +53,7 @@ internal static class PrettyFormatter
         else if (report.Sources.SpotifyUser)
             WriteStatusRow(output, s, true, "Spotify", "user playlists signed in");
         else if (report.Sources.Spotify)
-            WriteWarningRow(output, s, "Spotify", "catalog only (run 'fluentdl-cli auth login spotify' for private playlists)");
+            WriteWarningRow(output, s, "Spotify", "catalog only (run 'fluentdl auth login spotify' for private playlists)");
         else
             WriteStatusRow(output, s, false, "Spotify", "not signed in");
 
@@ -374,7 +374,7 @@ internal static class PrettyFormatter
             if (response.SignInRequired)
             {
                 var src = string.IsNullOrWhiteSpace(response.Source) ? "the playlist source" : TerminalText.FormatSourceName(response.Source);
-                output.WriteLine(s.Dim($"Sign in to {src} (for example 'fluentdl-cli auth login {TerminalText.Sanitize(response.Source ?? "spotify")}') to access private playlists."));
+                output.WriteLine(s.Dim($"Sign in to {src} (for example 'fluentdl auth login {TerminalText.Sanitize(response.Source ?? "spotify")}') to access private playlists."));
             }
             return;
         }

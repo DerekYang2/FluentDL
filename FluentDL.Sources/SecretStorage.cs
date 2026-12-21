@@ -5,7 +5,7 @@ namespace FluentDL.Services;
 
 // Saved sign-in tokens. Windows encrypts them for the current user with DPAPI, the same format FluentDL has always
 // saved. Linux and macOS have no DPAPI, so they save "plain:" + base64 and rely on the settings file being readable
-// only by its owner (fluentdl-cli writes its settings.json with mode 0600).
+// only by its owner (fluentdl writes its settings.json with mode 0600).
 internal static class SecretStorage
 {
     public const string PlainPrefix = "plain:";

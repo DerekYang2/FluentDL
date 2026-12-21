@@ -12,7 +12,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="FluentDL" />
     <InternalsVisibleTo Include="FluentDL.Characterization.Tests" />
-    <InternalsVisibleTo Include="fluentdl-cli" />
+    <InternalsVisibleTo Include="fluentdl" />
     <InternalsVisibleTo Include="FluentDL.Cli.Tests" />
   </ItemGroup>
 

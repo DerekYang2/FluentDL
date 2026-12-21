@@ -568,7 +568,7 @@ internal sealed class OpenAiCompatibleLlmTrackMatcher : ILlmTrackMatcher, IDispo
                 configFailureUntil[backoffKey] = timeProvider.GetUtcNow() + ConfigFailureBackoff;
                 var safeError = LlmMatchGuardrails.ScrubSecret(errorMessage, provider.ApiKey);
                 var hint = statusCode == HttpStatusCode.NotFound
-                    ? " Run 'fluentdl-cli config models' or click Fetch models in Settings to check available model IDs."
+                    ? " Run 'fluentdl config models' or click Fetch models in Settings to check available model IDs."
                     : string.Empty;
                 var warning = $"LLM fallback {provider.Role} provider error on {provider.EndpointUri.Host} ({(int)statusCode}): {safeError}{hint}";
                 Serilog.Log.Warning("{Warning}", warning);

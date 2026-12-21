@@ -119,7 +119,7 @@ internal sealed class CliWritableSettingsService : ILocalSettingsService
 }
 
 /// <summary>
-/// Runs <c>fluentdl-cli auth login|logout|status</c> using the shared OAuth clients in <c>FluentDL.Sources</c>.
+/// Runs <c>fluentdl auth login|logout|status</c> using the shared OAuth clients in <c>FluentDL.Sources</c>.
 /// Sessions are persisted only to the CLI's own <c>settings.json</c> (DPAPI on Windows, mode 0600 on Unix), and
 /// stdout emits pure JSON with zero tokens or OAuth codes.
 /// </summary>
@@ -193,10 +193,10 @@ internal static class CliAuthCommands
 
             var login = await client.BeginLoginAsync(ct);
 
-            stderr.WriteLine("[fluentdl-cli] Open this URL in your browser and sign in to TIDAL:");
+            stderr.WriteLine("[fluentdl] Open this URL in your browser and sign in to TIDAL:");
             stderr.WriteLine(login.Address.AbsoluteUri);
-            stderr.WriteLine("[fluentdl-cli] After signing in, TIDAL redirects to a 'Page not found' URL starting with https://tidal.com/android/login/auth?code=...");
-            stderr.WriteLine("[fluentdl-cli] Paste that full URL here and press Enter:");
+            stderr.WriteLine("[fluentdl] After signing in, TIDAL redirects to a 'Page not found' URL starting with https://tidal.com/android/login/auth?code=...");
+            stderr.WriteLine("[fluentdl] Paste that full URL here and press Enter:");
             stderr.Flush();
 
             if (!options.NoBrowser)
@@ -305,7 +305,7 @@ internal static class CliAuthCommands
                     stderr,
                     output,
                     2,
-                    "Spotify client ID and secret are required. Run 'fluentdl-cli config set spotify-client-id <id>' and 'fluentdl-cli config set spotify-client-secret --stdin' first (or set FLUENTDL_SPOTIFY_CLIENT_ID and FLUENTDL_SPOTIFY_CLIENT_SECRET).",
+                    "Spotify client ID and secret are required. Run 'fluentdl config set spotify-client-id <id>' and 'fluentdl config set spotify-client-secret --stdin' first (or set FLUENTDL_SPOTIFY_CLIENT_ID and FLUENTDL_SPOTIFY_CLIENT_SECRET).",
                     SourceIds.Spotify,
                     path);
             }
@@ -330,9 +330,9 @@ internal static class CliAuthCommands
             var callbackUri = SpotifySource.GetCallbackUri();
             spotify.OpenBrowser = uri =>
             {
-                stderr.WriteLine("[fluentdl-cli] Open this URL in your browser to authorize Spotify:");
+                stderr.WriteLine("[fluentdl] Open this URL in your browser to authorize Spotify:");
                 stderr.WriteLine(uri.AbsoluteUri);
-                stderr.WriteLine($"[fluentdl-cli] Waiting for Spotify callback on {callbackUri} (ensure this exact Redirect URI is registered in your Spotify app)...");
+                stderr.WriteLine($"[fluentdl] Waiting for Spotify callback on {callbackUri} (ensure this exact Redirect URI is registered in your Spotify app)...");
                 stderr.Flush();
                 if (!options.NoBrowser)
                     launchBrowser(uri);
@@ -571,7 +571,7 @@ internal static class CliAuthCommands
             return exitCode;
         }
 
-        stderr.WriteLine($"[fluentdl-cli] {message}");
+        stderr.WriteLine($"[fluentdl] {message}");
         var json = new JsonObject { ["ok"] = false };
         if (provider is not null)
             json["provider"] = provider;

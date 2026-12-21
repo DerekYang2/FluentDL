@@ -520,5 +520,5 @@ public sealed class LookupPipeline
         requestedMs is > 0 && matchedMs is > 0 ? matchedMs.Value - requestedMs.Value : null;
 
     private void LogDiag(string message) =>
-        _diagnostics.WriteLine($"[fluentdl-cli] {message}");
+        _diagnostics.WriteLine($"[fluentdl] {message}");
 }

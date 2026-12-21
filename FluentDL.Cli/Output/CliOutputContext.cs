@@ -134,7 +134,7 @@ internal static class CliOutputResolver
             if (TryParseFormat(rawEnv, out var envFormat, out var envError))
                 return envFormat;
 
-            try { (diagnostics ?? TextWriter.Null).WriteLine($"[fluentdl-cli] Ignoring {OutputEnvironmentVariable}: {envError}"); } catch { }
+            try { (diagnostics ?? TextWriter.Null).WriteLine($"[fluentdl] Ignoring {OutputEnvironmentVariable}: {envError}"); } catch { }
         }
 
         var rawConfigured = hasConfiguredFormatOverride

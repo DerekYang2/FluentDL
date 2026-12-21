@@ -92,7 +92,7 @@ internal static class Program
         if (!parse.IsSuccess)
         {
             Console.Error.WriteLine(parse.Error);
-            Console.Error.WriteLine("Run 'fluentdl-cli --help' for usage.");
+            Console.Error.WriteLine("Run 'fluentdl --help' for usage.");
             return 2;
         }
 
@@ -176,7 +176,7 @@ internal static class Program
             if (output.UsePretty)
                 Console.Error.WriteLine(new AnsiStyle(output.UseColor).Yellow("Cancelled."));
             else
-                Console.Error.WriteLine("[fluentdl-cli] Cancelled.");
+                Console.Error.WriteLine("[fluentdl] Cancelled.");
             return 130;
         }
         catch (Exception ex)
@@ -188,7 +188,7 @@ internal static class Program
                 return 1;
             }
 
-            Console.Error.WriteLine($"[fluentdl-cli] Fatal error: {ex.Message}");
+            Console.Error.WriteLine($"[fluentdl] Fatal error: {ex.Message}");
             if (options.Command == CliCommandKind.Download)
                 new ProtocolWriter(stdout).RunError(ex.Message);
             else if (options.Command == CliCommandKind.Stream && !wroteOutput)
@@ -252,7 +252,7 @@ internal static class Program
             }
             else
             {
-                stderr.WriteLine($"[fluentdl-cli] {ex.Message}");
+                stderr.WriteLine($"[fluentdl] {ex.Message}");
                 stdout.WriteLine(JsonSerializer.Serialize(errorReport, PrettyJsonOptions));
             }
             return 1;
@@ -296,7 +296,7 @@ internal static class Program
         {
             protocol.RunError(message);
             if (!output.UsePretty)
-                stderr.WriteLine($"[fluentdl-cli] {message}");
+                stderr.WriteLine($"[fluentdl] {message}");
         }
 
         DownloadBatchPayload? payload = null;
@@ -344,7 +344,7 @@ internal static class Program
         {
             if (!Console.IsInputRedirected)
             {
-                EmitRunError("Provide a URL, --title/--artist/--isrc, --input <file>, or pipe a JSON batch on stdin. Run 'fluentdl-cli --help' for examples.");
+                EmitRunError("Provide a URL, --title/--artist/--isrc, --input <file>, or pipe a JSON batch on stdin. Run 'fluentdl --help' for examples.");
                 return 2;
             }
 
@@ -366,7 +366,7 @@ internal static class Program
         }
 
         if (payload is not null && payload.ProtocolVersion != 1)
-            diag.WriteLine($"[fluentdl-cli] Warning: unexpected protocolVersion {payload.ProtocolVersion}; proceeding with v1 parser.");
+            diag.WriteLine($"[fluentdl] Warning: unexpected protocolVersion {payload.ProtocolVersion}; proceeding with v1 parser.");
 
         CliSettingsService settings;
         try
@@ -446,12 +446,12 @@ internal static class Program
         }
         catch (Exception ex)
         {
-            stderr.WriteLine($"[fluentdl-cli] Invalid stdin JSON: {ex.Message}");
+            stderr.WriteLine($"[fluentdl] Invalid stdin JSON: {ex.Message}");
             return 2;
         }
 
         if (request.ProtocolVersion != 1)
-            stderr.WriteLine($"[fluentdl-cli] Warning: unexpected protocolVersion {request.ProtocolVersion}; proceeding with v1 parser.");
+            stderr.WriteLine($"[fluentdl] Warning: unexpected protocolVersion {request.ProtocolVersion}; proceeding with v1 parser.");
 
         CliSettingsService settings;
         try
@@ -460,7 +460,7 @@ internal static class Program
         }
         catch (Exception ex)
         {
-            stderr.WriteLine($"[fluentdl-cli] {ex.Message}");
+            stderr.WriteLine($"[fluentdl] {ex.Message}");
             writeSingleJson(StreamResponse.Miss().ToJson());
             return 1;
         }
@@ -468,7 +468,7 @@ internal static class Program
         var configuredYtdlp = await settings.ReadSettingAsync<string>(SettingKeys.YtdlpPath);
         var resolvedYtdlp = YtDlpStreamHelper.LocateYtDlpExecutable(options.YtdlpPath, configuredYtdlp);
         if (!string.IsNullOrWhiteSpace(options.YtdlpPath) && resolvedYtdlp is null)
-            stderr.WriteLine($"[fluentdl-cli] Explicit --ytdlp path not found: '{options.YtdlpPath}'.");
+            stderr.WriteLine($"[fluentdl] Explicit --ytdlp path not found: '{options.YtdlpPath}'.");
 
         if (string.Equals(request.Mode?.Trim(), "preview", StringComparison.OrdinalIgnoreCase))
         {
@@ -518,14 +518,14 @@ internal static class Program
                 var exe = YtDlpStreamHelper.ExecutableName;
                 var reason = !string.IsNullOrWhiteSpace(options.YtdlpPath)
                     ? $"{exe} not found at explicit --ytdlp path '{options.YtdlpPath}'."
-                    : $"{exe} not found. Pass --ytdlp <path>, run 'fluentdl-cli config set ytdlp-path <path>', set FLUENTDL_YTDLP_PATH, or add {exe} to PATH.";
+                    : $"{exe} not found. Pass --ytdlp <path>, run 'fluentdl config set ytdlp-path <path>', set FLUENTDL_YTDLP_PATH, or add {exe} to PATH.";
                 if (output.UsePretty)
                 {
                     PrettyFormatter.WriteError(stderr, reason, output);
                 }
                 else
                 {
-                    stderr.WriteLine($"[fluentdl-cli] {reason}");
+                    stderr.WriteLine($"[fluentdl] {reason}");
                     var missingReport = new UpdateYtdlpReport(
                         Updated: false,
                         AlreadyLatest: false,
@@ -557,7 +557,7 @@ internal static class Program
             else
             {
                 if (!result.Succeeded)
-                    stderr.WriteLine($"[fluentdl-cli] {result.Error ?? result.Output}");
+                    stderr.WriteLine($"[fluentdl] {result.Error ?? result.Output}");
                 writeSingleJson(report.ToJson());
             }
             return result.Succeeded ? 0 : 1;
@@ -574,7 +574,7 @@ internal static class Program
             }
             else
             {
-                stderr.WriteLine($"[fluentdl-cli] {ex.Message}");
+                stderr.WriteLine($"[fluentdl] {ex.Message}");
                 var errorReport = new UpdateYtdlpReport(
                     Updated: false,
                     AlreadyLatest: false,
@@ -609,7 +609,7 @@ internal static class Program
             }
             else
             {
-                stderr.WriteLine($"[fluentdl-cli] {ex.Message}");
+                stderr.WriteLine($"[fluentdl] {ex.Message}");
                 writeSingleJson(new PlaylistListResponse { Ok = false, Error = ex.Message }.ToJson());
             }
             return 1;
@@ -655,7 +655,7 @@ internal static class Program
                 if (output.UsePretty)
                     PrettyFormatter.WriteError(stderr, msg, output);
                 else
-                    stderr.WriteLine($"[fluentdl-cli] {msg}");
+                    stderr.WriteLine($"[fluentdl] {msg}");
                 return 2;
             }
 
@@ -678,7 +678,7 @@ internal static class Program
                 }
                 else
                 {
-                    stderr.WriteLine($"[fluentdl-cli] Invalid stdin JSON: {ex.Message}");
+                    stderr.WriteLine($"[fluentdl] Invalid stdin JSON: {ex.Message}");
                     if (jsonlWriter is not null)
                         jsonlWriter.Error($"Invalid stdin JSON: {ex.Message}");
                     else
@@ -688,7 +688,7 @@ internal static class Program
             }
 
             if (request.ProtocolVersion != 1)
-                stderr.WriteLine($"[fluentdl-cli] Warning: unexpected protocolVersion {request.ProtocolVersion}; proceeding with v1 parser.");
+                stderr.WriteLine($"[fluentdl] Warning: unexpected protocolVersion {request.ProtocolVersion}; proceeding with v1 parser.");
 
             url = request.Url;
             source = request.Source;
@@ -705,7 +705,7 @@ internal static class Program
             }
             else
             {
-                stderr.WriteLine($"[fluentdl-cli] {resolution.Error}");
+                stderr.WriteLine($"[fluentdl] {resolution.Error}");
                 if (jsonlWriter is not null)
                     jsonlWriter.Error(resolution.Error!);
                 else
@@ -727,7 +727,7 @@ internal static class Program
             }
             else
             {
-                stderr.WriteLine($"[fluentdl-cli] {ex.Message}");
+                stderr.WriteLine($"[fluentdl] {ex.Message}");
                 if (jsonlWriter is not null)
                     jsonlWriter.Error(ex.Message);
                 else
@@ -781,7 +781,7 @@ internal static class Program
             }
             else
             {
-                stderr.WriteLine($"[fluentdl-cli] {ex.Message}");
+                stderr.WriteLine($"[fluentdl] {ex.Message}");
                 writeSingleJson(SearchResponse.Failure(ex.Message).ToJson());
             }
             return 1;
@@ -838,7 +838,7 @@ internal static class Program
                 }
                 else
                 {
-                    stderr.WriteLine($"[fluentdl-cli] {msg}");
+                    stderr.WriteLine($"[fluentdl] {msg}");
                     writeSingleJson(MatchResponse.Failure(msg).ToJson());
                 }
                 return 2;
@@ -870,7 +870,7 @@ internal static class Program
                 }
                 else
                 {
-                    stderr.WriteLine($"[fluentdl-cli] {msg}");
+                    stderr.WriteLine($"[fluentdl] {msg}");
                     writeSingleJson(MatchResponse.Failure(msg).ToJson());
                 }
                 return 2;
@@ -894,7 +894,7 @@ internal static class Program
                 }
                 else
                 {
-                    stderr.WriteLine($"[fluentdl-cli] Invalid stdin JSON: {ex.Message}");
+                    stderr.WriteLine($"[fluentdl] Invalid stdin JSON: {ex.Message}");
                     writeSingleJson(MatchResponse.Failure($"Invalid stdin JSON: {ex.Message}").ToJson());
                 }
                 return 2;
@@ -914,7 +914,7 @@ internal static class Program
             }
             else
             {
-                stderr.WriteLine($"[fluentdl-cli] {ex.Message}");
+                stderr.WriteLine($"[fluentdl] {ex.Message}");
                 writeSingleJson(MatchResponse.Failure(ex.Message).ToJson());
             }
             return 1;

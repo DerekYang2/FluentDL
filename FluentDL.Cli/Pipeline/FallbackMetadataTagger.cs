@@ -468,5 +468,5 @@ public sealed class FallbackMetadataTagger : ITrackMetadataTagger
     }
 
     private void LogDiag(string message) =>
-        _diagnostics.WriteLine($"[fluentdl-cli] {message}");
+        _diagnostics.WriteLine($"[fluentdl] {message}");
 }

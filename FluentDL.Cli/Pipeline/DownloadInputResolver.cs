@@ -371,7 +371,7 @@ public static partial class DownloadInputResolver
                     {
                         var connect = await backend.ConnectAsync(ct);
                         if (!connect.Connected && !string.IsNullOrWhiteSpace(connect.DiagnosticMessage))
-                            stderr.WriteLine($"[fluentdl-cli] {backend.DisplayName} connect note: {connect.DiagnosticMessage}");
+                            stderr.WriteLine($"[fluentdl] {backend.DisplayName} connect note: {connect.DiagnosticMessage}");
                     }
                     catch (OperationCanceledException) when (ct.IsCancellationRequested)
                     {
@@ -379,7 +379,7 @@ public static partial class DownloadInputResolver
                     }
                     catch (Exception ex)
                     {
-                        stderr.WriteLine($"[fluentdl-cli] {backend.DisplayName} connect warning: {ex.Message}");
+                        stderr.WriteLine($"[fluentdl] {backend.DisplayName} connect warning: {ex.Message}");
                     }
 
                     string? lastError = null;

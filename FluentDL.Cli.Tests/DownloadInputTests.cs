@@ -354,7 +354,7 @@ public sealed class DownloadInputTests : IDisposable
         foreach (var name in startInfo.Environment.Keys.Where(k => k.StartsWith("FLUENTDL_", StringComparison.OrdinalIgnoreCase)).ToList())
             startInfo.Environment.Remove(name);
 
-        using var proc = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start fluentdl-cli.");
+        using var proc = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start fluentdl.");
         using var stdoutMs = new MemoryStream();
         using var stderrMs = new MemoryStream();
         await Task.WhenAll(

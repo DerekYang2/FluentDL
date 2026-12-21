@@ -69,10 +69,10 @@ public sealed record CheckSettingsReport(
     [property: JsonPropertyName("llmMatching")] bool LlmMatching = false);
 
 /// <summary>
-/// Read-only <see cref="ILocalSettingsService"/> for <c>fluentdl-cli</c> that loads FluentDL's JSON-encoded settings
+/// Read-only <see cref="ILocalSettingsService"/> for <c>fluentdl</c> that loads FluentDL's JSON-encoded settings
 /// without ever writing to FluentDL's files or ApplicationData container. In-memory writes (for example refreshed
 /// TIDAL access tokens during a run) stay strictly in memory for the lifetime of the CLI process. The CLI's own
-/// settings file is only written by <c>fluentdl-cli config</c> (see <see cref="CliConfigStore"/>).
+/// settings file is only written by <c>fluentdl config</c> (see <see cref="CliConfigStore"/>).
 /// </summary>
 public sealed class CliSettingsService : ILocalSettingsService
 {
@@ -81,7 +81,7 @@ public sealed class CliSettingsService : ILocalSettingsService
     public const string PackagedDevFamily = "DerekYang2.FluentDL.Dev_qy10v4cp46cw8";
     public const string YoutubeAvailabilityNote = "YouTube requires no account credentials; downloads require FFmpeg or yt-dlp.";
     public const string NoSettingsHint =
-        "No FluentDL settings found. Run 'fluentdl-cli config set <key> <value>', set FLUENTDL_* environment variables, " +
+        "No FluentDL settings found. Run 'fluentdl config set <key> <value>', set FLUENTDL_* environment variables, " +
         "sign in within FluentDL on Windows, or pass --settings <path> with an exported settings JSON file.";
 
     private readonly object _gate = new();
@@ -315,7 +315,7 @@ public sealed class CliSettingsService : ILocalSettingsService
 
         if (cliReadError is not null)
         {
-            try { (diagnostics ?? TextWriter.Null).WriteLine($"[fluentdl-cli] Warning: {cliReadError}"); } catch { }
+            try { (diagnostics ?? TextWriter.Null).WriteLine($"[fluentdl] Warning: {cliReadError}"); } catch { }
             return new CliSettingsService(
                 desktopService._values,
                 desktopService.SourceKind,
@@ -416,14 +416,14 @@ public sealed class CliSettingsService : ILocalSettingsService
                 if (isCliConfig)
                 {
                     cliReadError ??= message;
-                    try { (diagnostics ?? TextWriter.Null).WriteLine($"[fluentdl-cli] Warning: {message}"); } catch { }
+                    try { (diagnostics ?? TextWriter.Null).WriteLine($"[fluentdl] Warning: {message}"); } catch { }
                 }
                 hint ??= message;
             }
         }
 
         // When both FluentDL Desktop settings and the CLI's own settings.json exist, layer the CLI's keys on top of
-        // the best Desktop candidate in memory so explicit 'fluentdl-cli config set' preferences (download-dir,
+        // the best Desktop candidate in memory so explicit 'fluentdl config set' preferences (download-dir,
         // ffmpeg-path, ytdlp-path, or updated credentials) always take effect while Desktop sign-ins remain usable.
         if (cliCandidate is not null && bestDesktop is not null)
             return MergeDesktopAndCliConfig(bestDesktop, bestDesktopScore, cliCandidate, cliScore, hint, cliReadError, diagnostics);
@@ -475,7 +475,7 @@ public sealed class CliSettingsService : ILocalSettingsService
 
             if (!CliConfigStore.TryEncodeValue(entry.Kind, raw, out var encoded, out var error))
             {
-                try { (diagnostics ?? TextWriter.Null).WriteLine($"[fluentdl-cli] Ignoring {entry.Variable}: {error}"); } catch { }
+                try { (diagnostics ?? TextWriter.Null).WriteLine($"[fluentdl] Ignoring {entry.Variable}: {error}"); } catch { }
                 continue;
             }
 
@@ -612,8 +612,8 @@ public sealed class CliSettingsService : ILocalSettingsService
                     && _warnedRotatedKeys.Add(key))
                 {
                     rotationWarning = string.IsNullOrWhiteSpace(updated)
-                        ? "[fluentdl-cli] Warning: TIDAL cleared its refresh token in memory only (CLI settings are read-only). If TIDAL sign-in stops working, sign in again in FluentDL."
-                        : "[fluentdl-cli] Warning: TIDAL rotated its refresh token in memory only (CLI settings are read-only). If TIDAL sign-in stops working, sign in again in FluentDL.";
+                        ? "[fluentdl] Warning: TIDAL cleared its refresh token in memory only (CLI settings are read-only). If TIDAL sign-in stops working, sign in again in FluentDL."
+                        : "[fluentdl] Warning: TIDAL rotated its refresh token in memory only (CLI settings are read-only). If TIDAL sign-in stops working, sign in again in FluentDL.";
                 }
             }
             else if (string.Equals(key, SettingKeys.TidalDownloadSession, StringComparison.Ordinal))
@@ -626,8 +626,8 @@ public sealed class CliSettingsService : ILocalSettingsService
                     && _warnedRotatedKeys.Add(key))
                 {
                     rotationWarning = string.IsNullOrWhiteSpace(updated)
-                        ? "[fluentdl-cli] Warning: TIDAL cleared its session token in memory only (CLI settings are read-only). If TIDAL sign-in stops working, sign in again in FluentDL."
-                        : "[fluentdl-cli] Warning: TIDAL rotated its session token in memory only (CLI settings are read-only). If TIDAL sign-in stops working, sign in again in FluentDL.";
+                        ? "[fluentdl] Warning: TIDAL cleared its session token in memory only (CLI settings are read-only). If TIDAL sign-in stops working, sign in again in FluentDL."
+                        : "[fluentdl] Warning: TIDAL rotated its session token in memory only (CLI settings are read-only). If TIDAL sign-in stops working, sign in again in FluentDL.";
                 }
             }
             else if (string.Equals(key, SettingKeys.SpotifyUserSession, StringComparison.Ordinal))
@@ -639,7 +639,7 @@ public sealed class CliSettingsService : ILocalSettingsService
                     if (string.IsNullOrWhiteSpace(updated))
                     {
                         if (SecretStorage.CanReadOnCurrentPlatform(_initialSpotifyUserSession) && _warnedRotatedKeys.Add(key))
-                            rotationWarning = "[fluentdl-cli] Warning: Spotify cleared its user session in memory only (CLI settings are read-only). If Spotify playlist access stops working, sign in again in FluentDL.";
+                            rotationWarning = "[fluentdl] Warning: Spotify cleared its user session in memory only (CLI settings are read-only). If Spotify playlist access stops working, sign in again in FluentDL.";
                     }
                     else
                     {
@@ -647,7 +647,7 @@ public sealed class CliSettingsService : ILocalSettingsService
                         var refreshRotated = _initialSpotifyRefreshTokenHash is null
                             || !string.Equals(updatedHash, _initialSpotifyRefreshTokenHash, StringComparison.Ordinal);
                         if (refreshRotated && _warnedRotatedKeys.Add(key))
-                            rotationWarning = "[fluentdl-cli] Warning: Spotify rotated its user session in memory only (CLI settings are read-only). If Spotify playlist access stops working, sign in again in FluentDL.";
+                            rotationWarning = "[fluentdl] Warning: Spotify rotated its user session in memory only (CLI settings are read-only). If Spotify playlist access stops working, sign in again in FluentDL.";
                     }
                 }
             }
@@ -811,7 +811,7 @@ public sealed class CliSettingsService : ILocalSettingsService
         }
         return result;
 #else
-        throw new PlatformNotSupportedException("MSIX ApplicationData is only available in the Windows build of fluentdl-cli.");
+        throw new PlatformNotSupportedException("MSIX ApplicationData is only available in the Windows build of fluentdl.");
 #endif
     }
 

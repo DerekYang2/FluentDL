@@ -485,12 +485,12 @@ public sealed class PlaylistPipeline
         }
         catch (PlaylistWriteRejected ex)
         {
-            _stderr.WriteLine($"[fluentdl-cli] {backend.DisplayName} playlists skipped: {ex.Message}");
+            _stderr.WriteLine($"[fluentdl] {backend.DisplayName} playlists skipped: {ex.Message}");
             return (new PlaylistSourceStatusDto(backend.Id, Connected: false, PlaylistAccess: false, Count: 0, Message: ex.Message), []);
         }
         catch (Exception ex)
         {
-            _stderr.WriteLine($"[fluentdl-cli] {backend.DisplayName} playlists error: {ex.Message}");
+            _stderr.WriteLine($"[fluentdl] {backend.DisplayName} playlists error: {ex.Message}");
             return (new PlaylistSourceStatusDto(backend.Id, Connected: false, PlaylistAccess: false, Count: 0, Message: ex.Message), []);
         }
     }
@@ -515,7 +515,7 @@ public sealed class PlaylistPipeline
         {
             var connect = await backend.ConnectAsync(ct);
             if (!connect.Connected && !string.IsNullOrWhiteSpace(connect.DiagnosticMessage))
-                _stderr.WriteLine($"[fluentdl-cli] {backend.DisplayName} connect note: {connect.DiagnosticMessage}");
+                _stderr.WriteLine($"[fluentdl] {backend.DisplayName} connect note: {connect.DiagnosticMessage}");
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -524,7 +524,7 @@ public sealed class PlaylistPipeline
         catch (Exception ex)
         {
             // Keep going so public-API fallbacks (e.g. Deezer/Qobuz without user login) still run.
-            _stderr.WriteLine($"[fluentdl-cli] {backend.DisplayName} connect warning: {ex.Message}");
+            _stderr.WriteLine($"[fluentdl] {backend.DisplayName} connect warning: {ex.Message}");
         }
 
         var resolvedName = target.NameHint;
@@ -563,13 +563,13 @@ public sealed class PlaylistPipeline
             {
                 case StatusLevel.Error:
                     lastError = plain;
-                    _stderr.WriteLine($"[fluentdl-cli] {plain}");
+                    _stderr.WriteLine($"[fluentdl] {plain}");
                     break;
                 case StatusLevel.Warning:
                     lastWarning = plain;
                     if (LooksIncomplete(plain))
                         incomplete = true;
-                    _stderr.WriteLine($"[fluentdl-cli] {plain}");
+                    _stderr.WriteLine($"[fluentdl] {plain}");
                     break;
                 case StatusLevel.Informational:
                     jsonlWriter?.Status(plain);
@@ -635,7 +635,7 @@ public sealed class PlaylistPipeline
             }
             catch (Exception ex)
             {
-                _stderr.WriteLine($"[fluentdl-cli] Spotify oEmbed title lookup skipped: {ex.Message}");
+                _stderr.WriteLine($"[fluentdl] Spotify oEmbed title lookup skipped: {ex.Message}");
             }
         }
 

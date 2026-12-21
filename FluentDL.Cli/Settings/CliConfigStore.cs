@@ -18,7 +18,7 @@ public enum CliConfigValueKind
     OutputFormat,
 }
 
-/// <summary>A key accepted by <c>fluentdl-cli config set/unset</c>.</summary>
+/// <summary>A key accepted by <c>fluentdl config set/unset</c>.</summary>
 public sealed record CliConfigKey(
     string Name,
     string SettingKey,
@@ -379,7 +379,7 @@ public static class CliConfigStore
     private static void CheckDesktopPath(string candidatePath, string originalPath)
     {
         if (string.Equals(Path.GetExtension(candidatePath), ".dat", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException($"Refusing to write '{originalPath}': fluentdl-cli never modifies FluentDL Desktop's settings hives.");
+            throw new InvalidOperationException($"Refusing to write '{originalPath}': fluentdl never modifies FluentDL Desktop's settings hives.");
 
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         var trimmedPath = Path.TrimEndingDirectorySeparator(candidatePath);
@@ -388,7 +388,7 @@ public static class CliConfigStore
         {
             var desktopPath = Path.TrimEndingDirectorySeparator(StripDevicePrefix(Path.GetFullPath(candidate.Path)));
             if (string.Equals(desktopPath, trimmedPath, comparison))
-                throw new InvalidOperationException($"Refusing to write '{originalPath}': fluentdl-cli never modifies FluentDL Desktop's settings. Use the CLI's own settings file instead.");
+                throw new InvalidOperationException($"Refusing to write '{originalPath}': fluentdl never modifies FluentDL Desktop's settings. Use the CLI's own settings file instead.");
 
             if (candidate.IsHive)
             {
@@ -402,7 +402,7 @@ public static class CliConfigStore
                     if (string.Equals(trimmedPath, trimmedDir, comparison)
                         || trimmedPath.StartsWith(dirPrefix, comparison))
                     {
-                        throw new InvalidOperationException($"Refusing to write '{originalPath}': fluentdl-cli never modifies FluentDL Desktop's settings hives.");
+                        throw new InvalidOperationException($"Refusing to write '{originalPath}': fluentdl never modifies FluentDL Desktop's settings hives.");
                     }
                 }
             }

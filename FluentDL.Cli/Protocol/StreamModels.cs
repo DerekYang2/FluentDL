@@ -190,7 +190,7 @@ public sealed record StreamResponse
         [property: JsonPropertyName("videoId")] string? VideoId);
 }
 
-/// <summary>JSON report emitted by <c>fluentdl-cli update-ytdlp</c>.</summary>
+/// <summary>JSON report emitted by <c>fluentdl update-ytdlp</c>.</summary>
 public sealed record UpdateYtdlpReport(
     [property: JsonPropertyName("updated")] bool Updated,
     [property: JsonPropertyName("alreadyLatest")] bool AlreadyLatest,

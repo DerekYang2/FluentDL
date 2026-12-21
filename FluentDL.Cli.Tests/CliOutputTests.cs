@@ -393,7 +393,7 @@ public sealed class CliOutputTests : IDisposable
 
         writer.Status("Connected: Qobuz");
         writer.Progress(1, "Downloading (Qobuz)...", 50);
-        diag.WriteLine("[fluentdl-cli] minor note");
+        diag.WriteLine("[fluentdl] minor note");
         writer.Done(1, "Downloaded (Qobuz)", @"D:\Music\Dreams.flac", tone: "success");
         writer.Done(2, "Already on disk", @"D:\Music\Landslide.flac", tone: "muted");
         writer.Error(3, "Not found on Qobuz");
@@ -466,7 +466,7 @@ public sealed class CliOutputTests : IDisposable
                 startInfo.Environment[name] = value;
         }
 
-        using var proc = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start fluentdl-cli.");
+        using var proc = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start fluentdl.");
         if (stdinText is not null)
         {
             var bytes = StrictUtf8NoBom.GetBytes(stdinText);

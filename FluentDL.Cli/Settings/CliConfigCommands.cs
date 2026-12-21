@@ -7,7 +7,7 @@ using FluentDL.Services.Matching;
 namespace FluentDL.Cli.Settings;
 
 /// <summary>
-/// Runs <c>fluentdl-cli config path|set|unset|show</c>. Only the CLI's own settings file is ever written, and secret
+/// Runs <c>fluentdl config path|set|unset|show</c>. Only the CLI's own settings file is ever written, and secret
 /// values are never printed: <c>set</c> reports the key and file, and <c>show</c> reports secrets as booleans.
 /// </summary>
 internal static class CliConfigCommands
@@ -299,7 +299,7 @@ internal static class CliConfigCommands
             return exitCode;
         }
 
-        stderr.WriteLine($"[fluentdl-cli] {message}");
+        stderr.WriteLine($"[fluentdl] {message}");
         var json = new JsonObject { ["ok"] = false };
         if (key is not null)
             json["key"] = key;

@@ -24,7 +24,7 @@ public sealed class UnixFactAttribute : FactAttribute
 
 internal static class TestPlatform
 {
-    public static string CliExecutableName => OperatingSystem.IsWindows() ? "fluentdl-cli.exe" : "fluentdl-cli";
+    public static string CliExecutableName => OperatingSystem.IsWindows() ? "fluentdl.exe" : "fluentdl";
 
     public static string FfmpegName => OperatingSystem.IsWindows() ? "ffmpeg.exe" : "ffmpeg";
 

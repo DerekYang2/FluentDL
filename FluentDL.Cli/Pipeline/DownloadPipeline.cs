@@ -759,7 +759,7 @@ public sealed class DownloadPipeline
     {
         try
         {
-            _diagnostics.WriteLine($"[fluentdl-cli] {message}");
+            _diagnostics.WriteLine($"[fluentdl] {message}");
             _diagnostics.Flush();
         }
         catch

@@ -53,7 +53,7 @@ public sealed record CatalogTrackDto
     }
 }
 
-/// <summary>Per-source result block returned by <c>fluentdl-cli search</c>.</summary>
+/// <summary>Per-source result block returned by <c>fluentdl search</c>.</summary>
 public sealed record SearchSourceReport
 {
     public string Source { get; init; } = string.Empty;
@@ -64,7 +64,7 @@ public sealed record SearchSourceReport
     public IReadOnlyList<CatalogTrackDto> Results { get; init; } = [];
 }
 
-/// <summary>Top-level JSON output of <c>fluentdl-cli search</c>.</summary>
+/// <summary>Top-level JSON output of <c>fluentdl search</c>.</summary>
 public sealed record SearchResponse
 {
     public bool Ok { get; init; } = true;
@@ -85,7 +85,7 @@ public sealed record SearchResponse
     };
 }
 
-/// <summary>One track to match across sources via <c>fluentdl-cli match</c>.</summary>
+/// <summary>One track to match across sources via <c>fluentdl match</c>.</summary>
 public sealed record MatchTrackInput
 {
     public long? Id { get; init; }
@@ -118,7 +118,7 @@ public sealed record MatchTrackInput
     }
 }
 
-/// <summary>Parsed batch or single-track input for <c>fluentdl-cli match</c>.</summary>
+/// <summary>Parsed batch or single-track input for <c>fluentdl match</c>.</summary>
 public sealed record MatchBatchRequest
 {
     public IReadOnlyList<MatchTrackInput> Items { get; init; } = [];
@@ -171,7 +171,7 @@ public sealed record MatchBatchRequest
     }
 }
 
-/// <summary>Connection summary for one source queried by <c>fluentdl-cli match</c>.</summary>
+/// <summary>Connection summary for one source queried by <c>fluentdl match</c>.</summary>
 public sealed record MatchSourceSummary
 {
     public string Source { get; init; } = string.Empty;
@@ -209,7 +209,7 @@ public sealed record MatchItemReport
     public IReadOnlyList<MatchSourceOutcome> Matches { get; init; } = [];
 }
 
-/// <summary>Top-level JSON output of <c>fluentdl-cli match</c>.</summary>
+/// <summary>Top-level JSON output of <c>fluentdl match</c>.</summary>
 public sealed record MatchResponse
 {
     public bool Ok { get; init; } = true;

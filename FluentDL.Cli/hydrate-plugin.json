@@ -5,7 +5,7 @@
     {
       "id": "fluentdl-lossless",
       "name": "Download with FluentDL",
-      "command": "./fluentdl-cli.exe",
+      "command": "./fluentdl.exe",
       "args": [
         "download",
         "--json"
@@ -86,7 +86,7 @@
     {
       "id": "fluentdl-lossless-stream",
       "name": "FluentDL Lossless",
-      "command": "./fluentdl-cli.exe",
+      "command": "./fluentdl.exe",
       "args": [
         "stream"
       ],
@@ -136,7 +136,7 @@
     {
       "id": "fluentdl-ytdlp-fallback",
       "name": "YouTube fallback (yt-dlp)",
-      "command": "./fluentdl-cli.exe",
+      "command": "./fluentdl.exe",
       "args": [
         "stream",
         "--sources",
@@ -167,7 +167,7 @@
     {
       "id": "fluentdl-playlists",
       "name": "FluentDL Playlists",
-      "command": "./fluentdl-cli.exe",
+      "command": "./fluentdl.exe",
       "args": [
         "playlists",
         "tracks",

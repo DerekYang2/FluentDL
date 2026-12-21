@@ -49,7 +49,7 @@ public sealed class EndToEndCliTests : IDisposable
                 startInfo.Environment[name] = value;
         }
 
-        using var proc = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start fluentdl-cli.");
+        using var proc = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start fluentdl.");
 
         if (stdinText is not null)
         {

@@ -191,8 +191,8 @@ public sealed class StreamPipelineTests : IDisposable
     [Fact]
     public void HelpText_DocumentsStreamAndUpdateYtdlp()
     {
-        Assert.Contains("fluentdl-cli stream", CliArguments.HelpText);
-        Assert.Contains("fluentdl-cli update-ytdlp", CliArguments.HelpText);
+        Assert.Contains("fluentdl stream", CliArguments.HelpText);
+        Assert.Contains("fluentdl update-ytdlp", CliArguments.HelpText);
         Assert.Contains("--prefer-ytdlp", CliArguments.HelpText);
         Assert.Contains("--ytdlp", CliArguments.HelpText);
     }
@@ -1158,7 +1158,7 @@ public sealed class StreamPipelineTests : IDisposable
         // Wishlist action with declarative options
         var wishlistActions = root.GetProperty("wishlistActions").EnumerateArray().ToList();
         var dlAction = Assert.Single(wishlistActions, a => a.GetProperty("id").GetString() == "fluentdl-lossless");
-        Assert.Equal("./fluentdl-cli.exe", dlAction.GetProperty("command").GetString());
+        Assert.Equal("./fluentdl.exe", dlAction.GetProperty("command").GetString());
         var dlOptions = dlAction.GetProperty("options").EnumerateArray().ToList();
         Assert.Contains(dlOptions, o => o.GetProperty("key").GetString() == "sources" && o.GetProperty("type").GetString() == "orderedSelect");
         Assert.Contains(dlOptions, o => o.GetProperty("key").GetString() == "quality" && o.GetProperty("type").GetString() == "select");
@@ -1171,7 +1171,7 @@ public sealed class StreamPipelineTests : IDisposable
         Assert.Equal(2, streamProviders.Count);
 
         var lossless = Assert.Single(streamProviders, p => p.GetProperty("id").GetString() == "fluentdl-lossless-stream");
-        Assert.Equal("./fluentdl-cli.exe", lossless.GetProperty("command").GetString());
+        Assert.Equal("./fluentdl.exe", lossless.GetProperty("command").GetString());
         Assert.Equal("beforeYoutube", lossless.GetProperty("placement").GetString());
         Assert.Equal(90, lossless.GetProperty("timeoutSeconds").GetInt32());
         Assert.True(lossless.GetProperty("enabled").GetBoolean());
@@ -1179,7 +1179,7 @@ public sealed class StreamPipelineTests : IDisposable
         Assert.Contains(lossless.GetProperty("options").EnumerateArray(), o => o.GetProperty("key").GetString() == "sources");
 
         var ytdlp = Assert.Single(streamProviders, p => p.GetProperty("id").GetString() == "fluentdl-ytdlp-fallback");
-        Assert.Equal("./fluentdl-cli.exe", ytdlp.GetProperty("command").GetString());
+        Assert.Equal("./fluentdl.exe", ytdlp.GetProperty("command").GetString());
         Assert.Equal("fallback", ytdlp.GetProperty("placement").GetString());
         Assert.Equal(60, ytdlp.GetProperty("timeoutSeconds").GetInt32());
         Assert.False(ytdlp.GetProperty("enabled").GetBoolean());
@@ -1939,7 +1939,7 @@ public sealed class StreamPipelineTests : IDisposable
         foreach (var name in startInfo.Environment.Keys.Where(k => k.StartsWith("FLUENTDL_", StringComparison.OrdinalIgnoreCase)).ToList())
             startInfo.Environment.Remove(name);
 
-        using var proc = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start fluentdl-cli.exe.");
+        using var proc = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start fluentdl.exe.");
         if (stdinText is not null)
         {
             var stdinBytes = StrictUtf8NoBom.GetBytes(stdinText);
