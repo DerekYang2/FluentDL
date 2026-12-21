@@ -65,9 +65,19 @@ Open **Settings > About > App updates** and press **Check for updates**.
 ![Settings > About with App updates](../../assets/screenshots/settings-app-updates.png)
 
 - **Microsoft Store installs** update from the Store.
-- **Sideloaded installs** download and install updates from GitHub Releases. Installing needs administrator permission.
+- **Sideloaded installs** on Windows 11 download and install updates from GitHub Releases. Installing needs administrator permission.
 
 FluentDL waits for downloads, conversions, playlist uploads, and file writes to finish before it installs an update. Turn on **Update Notifications** in the same section to get notified when a new version is out.
+
+### Sideload packages before 4.0.0.0
+
+Sideloaded installs on 4.0.0.0 and later can update from inside the app on Windows 11. If you are on an older sideload package, or you are on Windows 10, update by hand:
+
+1. Download the latest ZIP for your PC from [Releases](https://github.com/DerekYang2/FluentDL/releases).
+2. Unzip it.
+3. Double-click `install_fluentdl.cmd` and accept the administrator prompt.
+
+Your settings are kept, and you do not need to uninstall the old version first. Once you are on 4.0.0.0 on Windows 11, later updates can be installed from **Settings > About > App updates**.
 
 ### From the Microsoft Store or terminal
 
