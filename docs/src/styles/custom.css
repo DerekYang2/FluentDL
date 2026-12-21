@@ -1,4 +1,14 @@
 .sl-markdown-content h2 {
 	border-bottom: 1px solid var(--border);
-	padding-bottom: calc(var(--spacing) * 3);
+	font-size: 1.5rem;
+	font-weight: 600;
+	line-height: 1.25;
+	margin-top: calc(var(--spacing) * 8);
+	padding-bottom: 0.3em;
+	padding-top: 0;
+}
+
+[data-slot='doc-title'] h1 {
+	font-size: 2.75rem;
+	line-height: 1.1;
 }
