@@ -15,6 +15,7 @@ export default defineConfig({
 			description: 'Documentation for FluentDL, a suite of audio tools for Windows and a cross-platform CLI.',
 			logo: { src: './src/assets/logo.png' },
 			favicon: '/favicon.png',
+			customCss: ['./src/styles/custom.css'],
 			social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/DerekYang2/FluentDL' }],
 			editLink: { baseUrl: 'https://github.com/DerekYang2/FluentDL/edit/master/docs/' },
 			lastUpdated: true,
