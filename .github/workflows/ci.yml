@@ -65,6 +65,11 @@ jobs:
       matrix:
         platform: [x64, arm64]
     runs-on: windows-latest
+    env:
+      FLUENTDL_TIDAL_CLIENT_ID: ${{ secrets.TIDAL_CLIENT_ID }}
+      FLUENTDL_TIDAL_CLIENT_SECRET: ${{ secrets.TIDAL_CLIENT_SECRET }}
+      FLUENTDL_TIDAL_DOWNLOAD_CLIENT_ID: ${{ secrets.TIDAL_DOWNLOAD_CLIENT_ID }}
+      FLUENTDL_TIDAL_DOWNLOAD_CONFIG_URL: ${{ vars.TIDAL_DOWNLOAD_CONFIG_URL }}
     steps:
       - uses: actions/checkout@v4
       # The architecture check below reads the real ffmpeg.exe, not its LFS pointer.
@@ -72,6 +77,13 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+      - name: Verify Tidal build credentials
+        shell: pwsh
+        run: |
+          if (-not $env:FLUENTDL_TIDAL_CLIENT_ID -or -not $env:FLUENTDL_TIDAL_CLIENT_SECRET) {
+            Write-Host "::error::TIDAL_CLIENT_ID and TIDAL_CLIENT_SECRET repository secrets are required for app builds."
+            exit 1
+          }
       - name: Build the app
         run: dotnet build FluentDL/FluentDL.csproj -c Release -p:Platform=${{ matrix.platform }} -p:GenerateAppxPackageOnBuild=false
       - name: Check that the native binaries match the platform
@@ -88,6 +100,11 @@ jobs:
       matrix:
         architecture: [x64, arm64]
     runs-on: windows-latest
+    env:
+      FLUENTDL_TIDAL_CLIENT_ID: ${{ secrets.TIDAL_CLIENT_ID }}
+      FLUENTDL_TIDAL_CLIENT_SECRET: ${{ secrets.TIDAL_CLIENT_SECRET }}
+      FLUENTDL_TIDAL_DOWNLOAD_CLIENT_ID: ${{ secrets.TIDAL_DOWNLOAD_CLIENT_ID }}
+      FLUENTDL_TIDAL_DOWNLOAD_CONFIG_URL: ${{ vars.TIDAL_DOWNLOAD_CONFIG_URL }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/lfs-pull
@@ -100,6 +117,13 @@ jobs:
         run: |
           $parts = ([xml](Get-Content FluentDL/Package.appxmanifest)).Package.Identity.Version.Split('.')
           "VERSION=$($parts[0]).$($parts[1]).$($parts[2]).${{ github.run_number }}" >> $env:GITHUB_ENV
+      - name: Verify Tidal build credentials
+        shell: pwsh
+        run: |
+          if (-not $env:FLUENTDL_TIDAL_CLIENT_ID -or -not $env:FLUENTDL_TIDAL_CLIENT_SECRET) {
+            Write-Host "::error::TIDAL_CLIENT_ID and TIDAL_CLIENT_SECRET repository secrets are required for sideload packages."
+            exit 1
+          }
       - name: Build the package
         working-directory: FluentDL
         run: dotnet run --file PackageSelect/BuildPackages.cs -- --version $env:VERSION --channel Sideload --architecture ${{ matrix.architecture }} --no-sandbox --output "${{ runner.temp }}/packages"
