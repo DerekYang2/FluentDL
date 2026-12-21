@@ -1,3 +1,31 @@
+:root {
+	--content-max-width: 54rem;
+}
+
+.sl-markdown-content table {
+	font-size: 1rem;
+}
+
+.sl-markdown-content :is(th, td) {
+	padding-block: 0.75rem;
+	font-size: 1rem;
+	line-height: 1.6;
+}
+
+.sl-markdown-content th {
+	color: var(--foreground);
+	font-weight: 600;
+}
+
+.sl-markdown-content td:first-child {
+	color: var(--foreground);
+	font-weight: 500;
+}
+
+.sl-markdown-content :is(th, td) code {
+	font-size: 0.875rem;
+}
+
 .sl-markdown-content .sl-heading-wrapper.level-h2 {
 	border-bottom: 1px solid var(--border);
 	margin-top: calc(var(--spacing) * 8);
