@@ -69,21 +69,23 @@ Open **Settings > About > App updates** and press **Check for updates**.
 
 FluentDL waits for downloads, conversions, playlist uploads, and file writes to finish before it installs an update. Turn on **Update Notifications** in the same section to get notified when a new version is out.
 
-### Sideload packages before 4.0.0.0
+### Microsoft Store installs before 4.0.0.0
 
-Sideloaded installs on 4.0.0.0 and later can update from inside the app on Windows 11. If you are on an older sideload package, or you are on Windows 10, update by hand:
+- Open the Microsoft Store app and go to **Downloads** in the left navigation bar to update right away.
+- On Windows 11, `store update fluentdl` checks for and installs Store updates.
+- `winget upgrade` does not detect FluentDL Store updates. Update from FluentDL, the Store app, or `store update fluentdl` instead.
+
+These options still work on 4.0.0.0 and later. In-app updates are optional; Store installs always update through the Store, and you can keep using the Store app or `store update` instead.
+
+### Sideloaded installs before 4.0.0.0
+
+Sideloaded installs on 4.0.0.0 and later can update from inside the app on Windows 11. If you are on an older sideload install, or you are on Windows 10, update by hand:
 
 1. Download the latest ZIP for your PC from [Releases](https://github.com/DerekYang2/FluentDL/releases).
 2. Unzip it.
 3. Double-click `install_fluentdl.cmd` and accept the administrator prompt.
 
 Your settings are kept, and you do not need to uninstall the old version first. Once you are on 4.0.0.0 on Windows 11, later updates can be installed from **Settings > About > App updates**.
-
-### From the Microsoft Store or terminal
-
-- Open the Microsoft Store app and go to **Downloads** in the left navigation bar to update right away.
-- On Windows 11, `store update fluentdl` checks for and installs Store updates.
-- `winget upgrade` does not detect FluentDL Store updates. Update from inside FluentDL, the Store app, or `store update fluentdl` instead.
 
 ## Check your version
 
