@@ -1,0 +1,4 @@
+.sl-markdown-content h2 {
+	border-bottom: 1px solid var(--border);
+	padding-bottom: calc(var(--spacing) * 3);
+}
