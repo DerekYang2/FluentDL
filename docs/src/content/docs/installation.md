@@ -56,6 +56,10 @@ Packages before 3.3.0.0 install only after you trust their certificate. Use a ne
 
 ### From inside FluentDL
 
+:::note[FluentDL 4.0 and later]
+Updating from inside the app is available in FluentDL 4.0 and later. On older versions, update from the Microsoft Store or download the latest release from [Releases](https://github.com/DerekYang2/FluentDL/releases) and install it.
+:::
+
 Open **Settings > About > App updates** and press **Check for updates**.
 
 ![Settings > About with App updates](../../assets/screenshots/settings-app-updates.png)

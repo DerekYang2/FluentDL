@@ -11,6 +11,11 @@
 }
 
 [data-slot='doc-title'] h1 {
-	font-size: 2.75rem;
+	font-size: 3.25rem;
 	line-height: 1.1;
+}
+
+.sl-markdown-content a:has(> img) {
+	display: inline-block;
+	margin-top: var(--sl-content-gap-y);
 }
