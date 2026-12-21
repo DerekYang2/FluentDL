@@ -1,3 +1,40 @@
+.toc nav > p {
+	margin-bottom: 0.875rem;
+	color: var(--foreground);
+	font-size: 0.9375rem;
+	font-weight: 600;
+	line-height: 1.4;
+	letter-spacing: var(--tracking-tight);
+}
+
+.toc ul a {
+	display: block;
+	border-left: 2px solid transparent;
+	padding-left: 0.75rem;
+	font-size: 0.9375rem;
+	font-weight: 400;
+	line-height: 1.45;
+}
+
+.toc ul li + li {
+	margin-top: 0.625rem;
+}
+
+.toc ul ul {
+	margin-top: 0.625rem;
+	padding-inline: 1rem 0;
+}
+
+.toc ul a:hover {
+	color: var(--foreground);
+}
+
+.toc ul a[aria-current] {
+	border-left-color: var(--foreground);
+	color: var(--foreground);
+	font-weight: 500;
+}
+
 :root {
 	--content-max-width: 54rem;
 }
