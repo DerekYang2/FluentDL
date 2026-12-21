@@ -20,18 +20,32 @@ internal sealed partial class YoutubeSource : ISearchSource, ILinkSource, IConve
     private readonly ILlmTrackMatcher? llmMatcher;
 
     public YoutubeSource(ILocalSettingsService settings, IAudioConverter audioConverter, ILlmTrackMatcher? llmMatcher = null)
-        : this(settings, audioConverter, new YouTubeMusicClient(), new YoutubeClient(), llmMatcher)
+        : this(settings, audioConverter, CreateMusicClient(), new YoutubeClientProvider(() => new YoutubeClient()), llmMatcher)
+    {
+    }
+
+    private static (YouTubeMusicClient Client, YtmSearchCaptureHandler Capture) CreateMusicClient()
+    {
+        var capture = new YtmSearchCaptureHandler();
+        return (new YouTubeMusicClient(httpClient: new HttpClient(capture)), capture);
+    }
+
+    private YoutubeSource(ILocalSettingsService settings, IAudioConverter audioConverter,
+        (YouTubeMusicClient Client, YtmSearchCaptureHandler Capture) music, YoutubeClientProvider videos, ILlmTrackMatcher? llmMatcher)
+        : this(settings, audioConverter, music.Client, videos, llmMatcher, music.Capture)
     {
     }
 
     internal YoutubeSource(ILocalSettingsService settings, IAudioConverter audioConverter,
-        YouTubeMusicClient music, YoutubeClient videos, ILlmTrackMatcher? llmMatcher = null)
+        YouTubeMusicClient music, YoutubeClientProvider videos, ILlmTrackMatcher? llmMatcher = null,
+        YtmSearchCaptureHandler? ytmSearchCapture = null)
     {
         this.settings = settings;
         this.audioConverter = audioConverter;
         this.llmMatcher = llmMatcher;
         ytm = music;
         youtube = videos;
+        this.ytmSearchCapture = ytmSearchCapture;
     }
 
     public Task SearchAsync(ICollection<SongSearchObject> results, string query, PageRequest page, bool albumMode, CancellationToken token) =>
@@ -128,7 +142,7 @@ internal sealed partial class YoutubeSource : ISearchSource, ILinkSource, IConve
             var scanned = 0;
             try
             {
-                await foreach (var video in youtube.Search.GetVideosAsync(query, token))
+                await foreach (var video in youtube.SearchVideosAsync(query, token))
                 {
                     if (++scanned > 8 || results.Count >= limit)
                         break;
@@ -306,7 +320,7 @@ internal sealed partial class YoutubeSource : ISearchSource, ILinkSource, IConve
             // Search rows already have Music metadata. Only the selected row needs video views and upload date.
             try
             {
-                var video = await youtube.Videos.GetAsync(song.Id);
+                var video = await youtube.GetVideoAsync(song.Id);
                 releaseDate = DisplayFormat.FormatDateTimeOffset(video.UploadDate);
                 views = FormatLargeValue(video.Engagement.ViewCount);
                 trackCover = Regex.IsMatch(song.ImageLocation, @"=w\d+-h\d+[^&]*")

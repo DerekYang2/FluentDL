@@ -356,11 +356,17 @@ jobs:
             echo ""
             echo "### Homebrew (macOS and Linux)"
             echo ""
+            echo "Install:"
+            echo ""
             echo '```bash'
             echo "brew install derekyang2/tap/fluentdl-cli"
             echo '```'
             echo ""
-            echo "(Update later with \`brew upgrade fluentdl-cli\`.)"
+            echo "Upgrade later:"
+            echo ""
+            echo '```bash'
+            echo "brew upgrade fluentdl-cli"
+            echo '```'
             echo ""
             echo "### Windows (Winget)"
             echo ""

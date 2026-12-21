@@ -368,208 +368,186 @@
                                     Toggled="LlmMatchEnabledToggle_Toggled" />
                             </local:SettingsCard>
                             <local:SettingsCard
-                                Description="Pick a common provider preset to prefill the endpoint URL, or choose Custom"
-                                Header="Provider"
+                                ContentAlignment="Vertical"
+                                Description="Used after ISRC and standard search fail to find a track. Saved with the Save button below."
+                                Header="Primary provider"
                                 HorizontalContentAlignment="Stretch">
-                                <ComboBox
-                                    x:Name="LlmMatchProviderCombo"
-                                    Width="500"
-                                    AutomationProperties.AutomationId="LlmMatchProviderCombo"
-                                    AutomationProperties.Name="LLM fallback provider preset"
-                                    DisplayMemberPath="DisplayName"
-                                    SelectionChanged="LlmMatchProviderCombo_SelectionChanged" />
-                            </local:SettingsCard>
-                            <local:SettingsCard
-                                Description="OpenAI-compatible base URL (HTTPS required for remote endpoints; HTTP allowed for localhost)"
-                                Header="Endpoint URL"
-                                HorizontalContentAlignment="Stretch">
-                                <TextBox
-                                    x:Name="LlmMatchEndpointInput"
-                                    Width="500"
-                                    AutomationProperties.AutomationId="LlmMatchEndpointInput"
-                                    AutomationProperties.Name="LLM fallback endpoint URL"
-                                    PlaceholderText="https://api.groq.com/openai/v1"
-                                    TextChanged="LlmMatchEndpointInput_TextChanged" />
-                            </local:SettingsCard>
-                            <local:SettingsCard
-                                Description="Models are tried top to bottom. Drag rows or use arrows to reorder fallback priority."
-                                Header="Models"
-                                HorizontalContentAlignment="Stretch">
-                                <StackPanel Width="500" Spacing="8">
-                                    <Grid ColumnSpacing="8">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <ComboBox
-                                            x:Name="LlmMatchModelInput"
-                                            Grid.Column="0"
-                                            HorizontalAlignment="Stretch"
-                                            AutomationProperties.AutomationId="LlmMatchModelInput"
-                                            AutomationProperties.Name="LLM fallback model to add"
-                                            IsEditable="True"
-                                            KeyDown="LlmMatchModelInput_KeyDown"
-                                            PlaceholderText="Select or type model ID"
-                                            SelectionChanged="LlmMatchModelInput_SelectionChanged" />
-                                        <Button
-                                            x:Name="LlmMatchAddModelButton"
-                                            Grid.Column="1"
-                                            AutomationProperties.AutomationId="LlmMatchAddModelButton"
-                                            Click="LlmMatchAddModelButton_Click"
-                                            Content="Add" />
-                                        <Button
-                                            x:Name="LlmMatchFetchModelsButton"
-                                            Grid.Column="2"
-                                            AutomationProperties.AutomationId="LlmMatchFetchModelsButton"
-                                            Click="LlmMatchFetchModelsButton_Click"
-                                            Content="Fetch models" />
-                                    </Grid>
-                                    <ListView
-                                        x:Name="LlmMatchModelList"
-                                        MaxHeight="200"
-                                        Padding="0,2"
-                                        AllowDrop="True"
-                                        AutomationProperties.AutomationId="LlmMatchModelList"
-                                        AutomationProperties.Name="Primary LLM models in fallback order"
-                                        Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
-                                        BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
-                                        BorderThickness="1"
-                                        CanReorderItems="True"
-                                        CornerRadius="6"
-                                        ItemContainerStyle="{StaticResource LlmModelListItemContainerStyle}"
-                                        ItemTemplate="{StaticResource LlmModelListItemTemplate}"
-                                        SelectionMode="None"
-                                        Visibility="Collapsed" />
+                                <StackPanel Spacing="12">
+                                    <ComboBox
+                                        x:Name="LlmMatchProviderCombo"
+                                        Width="500"
+                                        HorizontalAlignment="Left"
+                                        AutomationProperties.AutomationId="LlmMatchProviderCombo"
+                                        AutomationProperties.Name="LLM fallback provider preset"
+                                        DisplayMemberPath="DisplayName"
+                                        Header="Provider"
+                                        SelectionChanged="LlmMatchProviderCombo_SelectionChanged" />
+                                    <TextBox
+                                        x:Name="LlmMatchEndpointInput"
+                                        Width="500"
+                                        HorizontalAlignment="Left"
+                                        AutomationProperties.AutomationId="LlmMatchEndpointInput"
+                                        AutomationProperties.Name="LLM fallback endpoint URL"
+                                        Header="Endpoint URL"
+                                        PlaceholderText="https://api.groq.com/openai/v1"
+                                        TextChanged="LlmMatchEndpointInput_TextChanged" />
+                                    <StackPanel Width="500" HorizontalAlignment="Left" Spacing="8">
+                                        <TextBlock Text="Models (tried in order)" />
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <ComboBox
+                                                x:Name="LlmMatchModelInput"
+                                                Grid.Column="0"
+                                                HorizontalAlignment="Stretch"
+                                                AutomationProperties.AutomationId="LlmMatchModelInput"
+                                                AutomationProperties.Name="LLM fallback model to add"
+                                                IsEditable="True"
+                                                KeyDown="LlmMatchModelInput_KeyDown"
+                                                PlaceholderText="Select or type model ID"
+                                                SelectionChanged="LlmMatchModelInput_SelectionChanged" />
+                                            <Button
+                                                x:Name="LlmMatchAddModelButton"
+                                                Grid.Column="1"
+                                                AutomationProperties.AutomationId="LlmMatchAddModelButton"
+                                                Click="LlmMatchAddModelButton_Click"
+                                                Content="Add" />
+                                            <Button
+                                                x:Name="LlmMatchFetchModelsButton"
+                                                Grid.Column="2"
+                                                AutomationProperties.AutomationId="LlmMatchFetchModelsButton"
+                                                Click="LlmMatchFetchModelsButton_Click"
+                                                Content="Fetch models" />
+                                        </Grid>
+                                        <ListView
+                                            x:Name="LlmMatchModelList"
+                                            MaxHeight="200"
+                                            Padding="0,2"
+                                            AllowDrop="True"
+                                            AutomationProperties.AutomationId="LlmMatchModelList"
+                                            AutomationProperties.Name="Primary LLM models in fallback order"
+                                            Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                                            BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                                            BorderThickness="1"
+                                            CanReorderItems="True"
+                                            CornerRadius="6"
+                                            ItemContainerStyle="{StaticResource LlmModelListItemContainerStyle}"
+                                            ItemTemplate="{StaticResource LlmModelListItemTemplate}"
+                                            SelectionMode="None"
+                                            Visibility="Collapsed" />
+                                    </StackPanel>
+                                    <helpers:CustomPasswordBox
+                                        x:Name="LlmMatchApiKeyInput"
+                                        Width="500"
+                                        HorizontalAlignment="Left"
+                                        Header="API key"
+                                        Tooltip="API key for the OpenAI-compatible endpoint" />
+                                    <Button
+                                        x:Name="LlmMatchTestButton"
+                                        HorizontalAlignment="Left"
+                                        AutomationProperties.AutomationId="LlmMatchTestButton"
+                                        Click="LlmMatchTestButton_Click"
+                                        Content="Test primary" />
                                 </StackPanel>
-                            </local:SettingsCard>
-                            <local:SettingsCard
-                                Description="Required for remote HTTPS endpoints; optional for localhost endpoints such as Ollama"
-                                Header="API key"
-                                HorizontalContentAlignment="Stretch">
-                                <helpers:CustomPasswordBox
-                                    x:Name="LlmMatchApiKeyInput"
-                                    Width="500"
-                                    VerticalAlignment="Center"
-                                    Header="API key"
-                                    Tooltip="API key for the OpenAI-compatible endpoint" />
                             </local:SettingsCard>
                             <local:SettingsCard
                                 ContentAlignment="Vertical"
+                                Description="Used automatically if the primary provider hits rate limits, errors, or times out. Saved with the Save button below."
+                                Header="Backup provider (optional)"
                                 HorizontalContentAlignment="Stretch">
-                                <Expander
-                                    x:Name="LlmMatchBackupExpander"
-                                    HorizontalAlignment="Stretch"
-                                    HorizontalContentAlignment="Stretch"
-                                    Header="Backup provider (optional)">
-                                    <StackPanel Spacing="12">
-                                        <TextBlock
-                                            Foreground="{ThemeResource TextFillColorSecondary}"
-                                            Style="{ThemeResource CaptionTextBlockStyle}"
-                                            Text="Used automatically if the primary provider hits rate limits, errors, or times out."
-                                            TextWrapping="Wrap" />
-                                        <ComboBox
-                                            x:Name="LlmMatchFallbackProviderCombo"
-                                            Width="500"
-                                            HorizontalAlignment="Left"
-                                            AutomationProperties.AutomationId="LlmMatchFallbackProviderCombo"
-                                            AutomationProperties.Name="Backup LLM provider preset"
-                                            DisplayMemberPath="DisplayName"
-                                            Header="Provider"
-                                            SelectionChanged="LlmMatchFallbackProviderCombo_SelectionChanged" />
-                                        <TextBox
-                                            x:Name="LlmMatchFallbackEndpointInput"
-                                            Width="500"
-                                            HorizontalAlignment="Left"
-                                            AutomationProperties.AutomationId="LlmMatchFallbackEndpointInput"
-                                            AutomationProperties.Name="Backup LLM endpoint URL"
-                                            Header="Endpoint URL"
-                                            PlaceholderText="https://generativelanguage.googleapis.com/v1beta/openai"
-                                            TextChanged="LlmMatchFallbackEndpointInput_TextChanged" />
-                                        <StackPanel Width="500" HorizontalAlignment="Left" Spacing="8">
-                                            <TextBlock Text="Models (tried in order)" />
-                                            <Grid ColumnSpacing="8">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
-                                                <ComboBox
-                                                    x:Name="LlmMatchFallbackModelInput"
-                                                    Grid.Column="0"
-                                                    HorizontalAlignment="Stretch"
-                                                    AutomationProperties.AutomationId="LlmMatchFallbackModelInput"
-                                                    AutomationProperties.Name="Backup LLM model to add"
-                                                    IsEditable="True"
-                                                    KeyDown="LlmMatchFallbackModelInput_KeyDown"
-                                                    PlaceholderText="Select or type model ID"
-                                                    SelectionChanged="LlmMatchFallbackModelInput_SelectionChanged" />
-                                                <Button
-                                                    x:Name="LlmMatchFallbackAddModelButton"
-                                                    Grid.Column="1"
-                                                    AutomationProperties.AutomationId="LlmMatchFallbackAddModelButton"
-                                                    Click="LlmMatchFallbackAddModelButton_Click"
-                                                    Content="Add" />
-                                                <Button
-                                                    x:Name="LlmMatchFallbackFetchModelsButton"
-                                                    Grid.Column="2"
-                                                    AutomationProperties.AutomationId="LlmMatchFallbackFetchModelsButton"
-                                                    Click="LlmMatchFallbackFetchModelsButton_Click"
-                                                    Content="Fetch models" />
-                                            </Grid>
-                                            <ListView
-                                                x:Name="LlmMatchFallbackModelList"
-                                                MaxHeight="200"
-                                                Padding="0,2"
-                                                AllowDrop="True"
-                                                AutomationProperties.AutomationId="LlmMatchFallbackModelList"
-                                                AutomationProperties.Name="Backup LLM models in fallback order"
-                                                Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
-                                                BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
-                                                BorderThickness="1"
-                                                CanReorderItems="True"
-                                                CornerRadius="6"
-                                                ItemContainerStyle="{StaticResource LlmModelListItemContainerStyle}"
-                                                ItemTemplate="{StaticResource LlmModelListItemTemplate}"
-                                                SelectionMode="None"
-                                                Visibility="Collapsed" />
-                                        </StackPanel>
-                                        <helpers:CustomPasswordBox
-                                            x:Name="LlmMatchFallbackApiKeyInput"
-                                            Width="500"
-                                            HorizontalAlignment="Left"
-                                            Header="API key"
-                                            Tooltip="API key for the backup OpenAI-compatible endpoint" />
-                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                <StackPanel Spacing="12">
+                                    <ComboBox
+                                        x:Name="LlmMatchFallbackProviderCombo"
+                                        Width="500"
+                                        HorizontalAlignment="Left"
+                                        AutomationProperties.AutomationId="LlmMatchFallbackProviderCombo"
+                                        AutomationProperties.Name="Backup LLM provider preset"
+                                        DisplayMemberPath="DisplayName"
+                                        Header="Provider"
+                                        SelectionChanged="LlmMatchFallbackProviderCombo_SelectionChanged" />
+                                    <TextBox
+                                        x:Name="LlmMatchFallbackEndpointInput"
+                                        Width="500"
+                                        HorizontalAlignment="Left"
+                                        AutomationProperties.AutomationId="LlmMatchFallbackEndpointInput"
+                                        AutomationProperties.Name="Backup LLM endpoint URL"
+                                        Header="Endpoint URL"
+                                        PlaceholderText="https://generativelanguage.googleapis.com/v1beta/openai"
+                                        TextChanged="LlmMatchFallbackEndpointInput_TextChanged" />
+                                    <StackPanel Width="500" HorizontalAlignment="Left" Spacing="8">
+                                        <TextBlock Text="Models (tried in order)" />
+                                        <Grid ColumnSpacing="8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <ComboBox
+                                                x:Name="LlmMatchFallbackModelInput"
+                                                Grid.Column="0"
+                                                HorizontalAlignment="Stretch"
+                                                AutomationProperties.AutomationId="LlmMatchFallbackModelInput"
+                                                AutomationProperties.Name="Backup LLM model to add"
+                                                IsEditable="True"
+                                                KeyDown="LlmMatchFallbackModelInput_KeyDown"
+                                                PlaceholderText="Select or type model ID"
+                                                SelectionChanged="LlmMatchFallbackModelInput_SelectionChanged" />
                                             <Button
-                                                x:Name="LlmMatchFallbackTestButton"
-                                                AutomationProperties.AutomationId="LlmMatchFallbackTestButton"
-                                                Click="LlmMatchFallbackTestButton_Click"
-                                                Content="Test backup" />
+                                                x:Name="LlmMatchFallbackAddModelButton"
+                                                Grid.Column="1"
+                                                AutomationProperties.AutomationId="LlmMatchFallbackAddModelButton"
+                                                Click="LlmMatchFallbackAddModelButton_Click"
+                                                Content="Add" />
                                             <Button
-                                                x:Name="LlmMatchFallbackClearButton"
-                                                AutomationProperties.AutomationId="LlmMatchFallbackClearButton"
-                                                Click="LlmMatchFallbackClearButton_Click"
-                                                Content="Clear backup" />
-                                        </StackPanel>
+                                                x:Name="LlmMatchFallbackFetchModelsButton"
+                                                Grid.Column="2"
+                                                AutomationProperties.AutomationId="LlmMatchFallbackFetchModelsButton"
+                                                Click="LlmMatchFallbackFetchModelsButton_Click"
+                                                Content="Fetch models" />
+                                        </Grid>
+                                        <ListView
+                                            x:Name="LlmMatchFallbackModelList"
+                                            MaxHeight="200"
+                                            Padding="0,2"
+                                            AllowDrop="True"
+                                            AutomationProperties.AutomationId="LlmMatchFallbackModelList"
+                                            AutomationProperties.Name="Backup LLM models in fallback order"
+                                            Background="{ThemeResource CardBackgroundFillColorSecondaryBrush}"
+                                            BorderBrush="{ThemeResource ControlStrokeColorDefaultBrush}"
+                                            BorderThickness="1"
+                                            CanReorderItems="True"
+                                            CornerRadius="6"
+                                            ItemContainerStyle="{StaticResource LlmModelListItemContainerStyle}"
+                                            ItemTemplate="{StaticResource LlmModelListItemTemplate}"
+                                            SelectionMode="None"
+                                            Visibility="Collapsed" />
                                     </StackPanel>
-                                </Expander>
+                                    <helpers:CustomPasswordBox
+                                        x:Name="LlmMatchFallbackApiKeyInput"
+                                        Width="500"
+                                        HorizontalAlignment="Left"
+                                        Header="API key"
+                                        Tooltip="API key for the backup OpenAI-compatible endpoint" />
+                                    <Button
+                                        x:Name="LlmMatchFallbackTestButton"
+                                        HorizontalAlignment="Left"
+                                        AutomationProperties.AutomationId="LlmMatchFallbackTestButton"
+                                        Click="LlmMatchFallbackTestButton_Click"
+                                        Content="Test backup" />
+                                </StackPanel>
                             </local:SettingsCard>
                             <local:SettingsCard
-                                Header="Save and test"
+                                Description="Saves the primary and backup provider settings."
+                                Header="Save"
                                 HorizontalContentAlignment="Stretch">
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <Button
-                                        x:Name="LlmMatchSaveButton"
-                                        AutomationProperties.AutomationId="LlmMatchSaveButton"
-                                        Click="LlmMatchSaveButton_Click"
-                                        Content="Save" />
-                                    <Button
-                                        x:Name="LlmMatchTestButton"
-                                        AutomationProperties.AutomationId="LlmMatchTestButton"
-                                        Click="LlmMatchTestButton_Click"
-                                        Content="Test" />
-                                </StackPanel>
+                                <Button
+                                    x:Name="LlmMatchSaveButton"
+                                    AutomationProperties.AutomationId="LlmMatchSaveButton"
+                                    Click="LlmMatchSaveButton_Click"
+                                    Content="Save" />
                             </local:SettingsCard>
                         </local:SettingsExpander.Items>
                     </local:SettingsExpander>

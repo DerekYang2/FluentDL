@@ -55,8 +55,8 @@ Open **Settings > General > LLM fallback matching**. The header button shows liv
 3. Enter your **API key** (leave empty for local servers such as Ollama that do not require one).
 4. Press **Fetch models** to query the endpoint's `/models` list (non-chat speech, embedding, and image models are filtered out automatically), choose or type a model ID, and press **Add**.
 5. **Optional: add multiple models in fallback order.** Models are tried top to bottom. Drag rows or use the up and down arrow buttons to change priority. FluentDL tracks per-(endpoint, model) rate-limit cooldowns automatically, stepping to the next model when one hits a rate limit or error.
-6. **Optional: configure a Backup provider.** Expand **Backup provider (optional)** to add a second provider and ordered model list that takes over automatically if the primary provider hits rate limits, errors, or times out. Use **Test backup** or **Clear backup** to manage it.
-7. Press **Save**, then press **Test** to verify connectivity against your configured models.
+6. **Optional: configure a Backup provider.** Fill in the **Backup provider (optional)** section, which has the same fields and model list as the primary provider. It takes over automatically when the primary provider hits rate limits, errors, or times out. To clear the backup, empty its fields and press **Save**.
+7. Press **Save** to store both providers, then press **Test primary** or **Test backup** to verify each one separately.
 
 ## Set up in FluentDL CLI
 

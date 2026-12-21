@@ -20,8 +20,9 @@ namespace FluentDL.Services.Sources
 {
     internal sealed partial class YoutubeSource
     {
-        private readonly YoutubeClient youtube;
+        private readonly YoutubeClientProvider youtube;
         private readonly YouTubeMusicClient ytm;
+        private readonly YtmSearchCaptureHandler? ytmSearchCapture;
         private YouTube youtubeAlt = YouTube.Default;
 
         // YouTube answers some song detail requests with a bot check and no details, at random (about half of them on
@@ -74,10 +75,12 @@ namespace FluentDL.Services.Sources
             }
             else
             {
+                using var songSearchScope = ytmSearchCapture?.BeginSongSearch();
                 try
                 {
                     var searchResults = ytm.SearchAsync(query, SearchCategory.Songs);
                     var bufferedResults = await searchResults.FetchItemsAsync(offset, limit, token);
+                    var rows = new List<SongSearchObject>();
                     foreach (var song in bufferedResults)
                     {
                         if (token.IsCancellationRequested)
@@ -85,13 +88,38 @@ namespace FluentDL.Services.Sources
                         // As in Melora's Music query search, use the returned song rather than refetching its ID.
                         if (song is SongSearchResult track)
                         {
-                            itemSource.Add(ConvertSongSearchResult(track));
+                            rows.Add(ConvertSongSearchResult(track));
                         }
                     }
+                    foreach (var row in rows)
+                        itemSource.Add(row);
                 }
                 catch (OperationCanceledException) { throw; }
                 catch (Exception e1)
                 {
+                    // One official music video row in the Songs tab has only two flex columns and makes
+                    // YouTubeMusicAPI 3.1.1 throw while parsing the whole page. Read the captured response
+                    // ourselves so the rest of the songs stay available.
+                    if (songSearchScope is not null &&
+                        YtmSearchResponseParser.TryParseSongs(songSearchScope.GetResponses(), out var recovered))
+                    {
+                        var added = 0;
+                        foreach (var row in recovered.Skip(offset).Take(limit))
+                        {
+                            if (token.IsCancellationRequested)
+                                break;
+                            itemSource.Add(row);
+                            added++;
+                        }
+
+                        if (added > 0)
+                        {
+                            Debug.WriteLine($"Recovered YouTube Music search from raw response after: {e1.Message}");
+                            Serilog.Log.Debug("Recovered YouTube Music search from raw response; added {Count} songs; error type {ErrorType}", added, e1.GetType().Name);
+                            return;
+                        }
+                    }
+
                     Debug.WriteLine("Error searching YTM: " + e1.Message);
                     Serilog.Log.Warning("YouTube Music search failed; error type {ErrorType}; trying video search", e1.GetType().Name);
                     int ct = 0;
@@ -101,7 +129,7 @@ namespace FluentDL.Services.Sources
                     }
                     try
                     {
-                        await foreach (var result in youtube.Search.GetVideosAsync(query, token))
+                        await foreach (var result in youtube.SearchVideosAsync(query, token))
                         {
                             if (token.IsCancellationRequested || ct >= limit)
                                 break;
@@ -184,7 +212,7 @@ namespace FluentDL.Services.Sources
 
                         try
                         {
-                            await foreach (var playlistVideo in youtube.Playlists.GetVideosAsync(playlistUrl, token))
+                            await foreach (var playlistVideo in youtube.GetPlaylistVideosAsync(playlistUrl, token))
                             {
                                 if (token.IsCancellationRequested)
                                 {
@@ -394,7 +422,7 @@ namespace FluentDL.Services.Sources
         {
             if (url.StartsWith("https://www.youtube.com/watch?") || url.StartsWith("https://youtube.com/watch?")) // Youtube video
             {
-                var video = await youtube.Videos.GetAsync(url);
+                var video = await youtube.GetVideoAsync(url);
                 var songObj = await ConvertSongSearchObject(video);
                 if (songObj == null)  // Some error occurred
                 {
@@ -416,7 +444,7 @@ namespace FluentDL.Services.Sources
 
             if (url.StartsWith("https://music.youtube.com/watch?v=")) // Youtube music has both songs and videos
             {
-                var video = await youtube.Videos.GetAsync(url);
+                var video = await youtube.GetVideoAsync(url);
                 var songObj = await ConvertSongSearchObject(video);
                 if (songObj == null)  // Some error occurred
                 {
@@ -440,7 +468,7 @@ namespace FluentDL.Services.Sources
             {
                 // remove &si= and everything after in the url if it exists
                 url = url.Split("&si=")[0];
-                var playlistObj = await youtube.Playlists.GetAsync(url);
+                var playlistObj = await youtube.GetPlaylistAsync(url);
                 var playlistName = playlistObj.Title;
 
                 // If load album object
@@ -464,7 +492,7 @@ namespace FluentDL.Services.Sources
                 var failCount = 0;
                 try
                 {
-                    await foreach (var playlistVideo in youtube.Playlists.GetVideosAsync(url, token))
+                    await foreach (var playlistVideo in youtube.GetPlaylistVideosAsync(url, token))
                     {
                         if (token.IsCancellationRequested)
                         {
@@ -472,7 +500,7 @@ namespace FluentDL.Services.Sources
                             return;
                         }
 
-                        var video = await youtube.Videos.GetAsync(playlistVideo.Id); // Get the full video object
+                        var video = await youtube.GetVideoAsync(playlistVideo.Id); // Get the full video object
                         var song = await ConvertSongSearchObject(video); // Convert to song object
                         if (song != null) // If not null
                         {
@@ -535,7 +563,7 @@ namespace FluentDL.Services.Sources
 
             var results = new List<YoutubeExplode.Search.VideoSearchResult>();
 
-            await foreach (var result in youtube.Search.GetVideosAsync(query, token))
+            await foreach (var result in youtube.SearchVideosAsync(query, token))
             {
                 if (result.Duration is not { } duration)
                 {
@@ -850,7 +878,7 @@ namespace FluentDL.Services.Sources
 
                             try
                             {
-                                await foreach (var playlistVideo in youtube.Playlists.GetVideosAsync(playlistUrl, token))
+                                await foreach (var playlistVideo in youtube.GetPlaylistVideosAsync(playlistUrl, token))
                                 {
                                     var song = await GetSongVideoInfoAsync(playlistVideo.Id, token);
                                     if (token.IsCancellationRequested)
@@ -997,7 +1025,7 @@ namespace FluentDL.Services.Sources
 
             try
             {
-                var video = await youtube.Videos.GetAsync(song.Id);
+                var video = await youtube.GetVideoAsync(song.Id);
                 if (video.Thumbnails.Count == 0)
                     return null;
 
@@ -1071,7 +1099,7 @@ namespace FluentDL.Services.Sources
         {
             var artistString = string.Join(", ", ytmSong.Artists.Where(a => a.Id != null).Select(a => a.Name).ToList());
 
-            var video = await youtube.Videos.GetAsync(ytmSong.Id); // Get youtube explode video object, has more technical info like release date + views
+            var video = await youtube.GetVideoAsync(ytmSong.Id); // Get youtube explode video object, has more technical info like release date + views
 
             return new SongSearchObject()
             {
@@ -1092,7 +1120,7 @@ namespace FluentDL.Services.Sources
 
         public async Task<SongSearchObject?> GetTrack(string id)
         {
-            var video = await youtube.Videos.GetAsync(id);
+            var video = await youtube.GetVideoAsync(id);
             return await ConvertSongSearchObject(video);
         }
 
@@ -1181,7 +1209,7 @@ namespace FluentDL.Services.Sources
 
         public async Task<SongSearchObject> ConvertSongSearchObject(SongVideoInfo ytmSong)
         {
-            var video = await youtube.Videos.GetAsync(ytmSong.Id); // Get youtube explode video object, has more technical info like release date + views
+            var video = await youtube.GetVideoAsync(ytmSong.Id); // Get youtube explode video object, has more technical info like release date + views
             return GetTrack(ytmSong, video);
         }
 
@@ -1285,31 +1313,33 @@ namespace FluentDL.Services.Sources
 
         private static bool IsAac(string codec) => codec.StartsWith("mp4a", StringComparison.OrdinalIgnoreCase);
 
-        private async Task<(string FilePath, string Codec)> DownloadAudio(string fileStem, VideoId id, IProgress<ProgressData>? progress, bool preferAac = false)
+        private sealed class InlineProgress<T>(Action<T> report) : IProgress<T>
         {
-            var streamManifest = await youtube.Videos.Streams.GetManifestAsync(id);
-            var streamInfo = SelectAudioStream(streamManifest, preferAac);
-            var filePath = $"{fileStem}.{streamInfo.Container.Name}";
+            public void Report(T value) => report(value);
+        }
 
-            var uniqueId = DateTime.Now.Ticks;
-            var totalBytes = streamInfo.Size.Bytes;
+        private static IProgress<double>? CreateAudioProgress(IProgress<ProgressData>? progress, long uniqueId, long totalBytes)
+        {
+            if (progress == null)
+                return null;
+
             long lastBytes = 0;
             var stopwatch = Stopwatch.StartNew();
-            var lastTime = stopwatch.Elapsed; 
+            var lastTime = stopwatch.Elapsed;
             object progressLock = new();
 
-            var progressInner = progress == null ? null : new Progress<double>((percent) =>
+            return new InlineProgress<double>(percent =>
             {
                 var currentBytes = (long)Math.Round(percent * totalBytes);
                 double bps = 0;
                 lock (progressLock)
                 {
                     var elapsedTime = stopwatch.Elapsed - lastTime;
-                    var deltaBytes = currentBytes - lastBytes; 
-                    bps = deltaBytes / elapsedTime.TotalSeconds; 
-                    // Next iteration
+                    var deltaBytes = currentBytes - lastBytes;
+                    if (elapsedTime.TotalSeconds > 0 && deltaBytes >= 0)
+                        bps = deltaBytes / elapsedTime.TotalSeconds;
                     lastBytes = currentBytes;
-                    lastTime = stopwatch.Elapsed; 
+                    lastTime = stopwatch.Elapsed;
                 }
                 progress.Report(new ProgressData()
                 {
@@ -1319,34 +1349,49 @@ namespace FluentDL.Services.Sources
                     bps = bps,
                 });
             });
+        }
 
-            try
+        private async Task<(string FilePath, string Codec)> DownloadAudio(string fileStem, VideoId id, IProgress<ProgressData>? progress, bool preferAac = false)
+        {
+            var uniqueId = DateTime.Now.Ticks;
+            long completedTotalBytes = 0;
+
+            var result = await youtube.RunAsync(async client =>
             {
-                await youtube.Videos.Streams.DownloadAsync(streamInfo, filePath, progressInner);
-            }
-            catch
-            {
-                try { File.Delete(filePath); }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
-                throw;
-            }
-            finally
-            {
-                progress?.Report(new ProgressData()
+                var streamManifest = await client.Videos.Streams.GetManifestAsync(id).ConfigureAwait(false);
+                var streamInfo = SelectAudioStream(streamManifest, preferAac);
+                var filePath = $"{fileStem}.{streamInfo.Container.Name}";
+                var progressInner = CreateAudioProgress(progress, uniqueId, streamInfo.Size.Bytes);
+
+                try
                 {
-                    uniqueId = uniqueId,
-                    totalBytes = totalBytes,
-                    currentBytes = totalBytes,
-                    bps = 0
-                });
-            }
-            return (filePath, streamInfo.AudioCodec);
+                    await client.Videos.Streams.DownloadAsync(streamInfo, filePath, progressInner).ConfigureAwait(false);
+                }
+                catch
+                {
+                    try { File.Delete(filePath); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                    throw;
+                }
+
+                completedTotalBytes = streamInfo.Size.Bytes;
+                return (filePath, streamInfo.AudioCodec);
+            }, CancellationToken.None).ConfigureAwait(false);
+
+            progress?.Report(new ProgressData()
+            {
+                uniqueId = uniqueId,
+                totalBytes = completedTotalBytes,
+                currentBytes = completedTotalBytes,
+                bps = 0
+            });
+            return result;
         }
 
         public async Task UpdateMetadata(string filePath, string id)
         {
-            var video = await youtube.Videos.GetAsync(id);
+            var video = await youtube.GetVideoAsync(id);
             var ytmSong = await GetSongVideoInfoAsync(id);
 
             var artists = new List<string>();
@@ -1424,7 +1469,9 @@ namespace FluentDL.Services.Sources
 
         public async Task<string> AudioStreamWorstUrl(string url)
         {
-            var streamManifest = await youtube.Videos.Streams.GetManifestAsync(url);
+            var streamManifest = await youtube.RunAsync(
+                client => client.Videos.Streams.GetManifestAsync(url).AsTask(),
+                CancellationToken.None);
             return SelectAudioStream(streamManifest, worst: true).Url;
         }
 

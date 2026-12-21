@@ -359,9 +359,6 @@ public sealed partial class SettingsPage : Page
             LoadModelList(_backupLlmModels, backupModelRaw, LlmMatchFallbackModelList);
             LlmMatchFallbackModelInput.Text = "";
             LlmMatchFallbackApiKeyInput.Password = backupKey;
-            LlmMatchBackupExpander.IsExpanded = !string.IsNullOrWhiteSpace(backupEndpoint)
-                || _backupLlmModels.Count > 0
-                || !string.IsNullOrWhiteSpace(backupKey);
 
             _lastPrimaryLlmTest = null;
             _lastBackupLlmTest = null;
@@ -843,40 +840,6 @@ public sealed partial class SettingsPage : Page
         }
     }
 
-    private async void LlmMatchFallbackClearButton_Click(object sender, RoutedEventArgs e)
-    {
-        _updatingLlmMatch = true;
-        try
-        {
-            LlmMatchFallbackEndpointInput.Text = "";
-            LlmMatchFallbackProviderCombo.SelectedItem = LlmMatchGuardrails.MatchPresetForEndpoint("");
-            LlmMatchFallbackModelInput.ItemsSource = null;
-            LlmMatchFallbackModelInput.Text = "";
-            _backupLlmModels.Clear();
-            RefreshLlmModelListIndices(_backupLlmModels, LlmMatchFallbackModelList);
-            LlmMatchFallbackApiKeyInput.Password = "";
-            _lastBackupLlmTest = null;
-        }
-        finally
-        {
-            _updatingLlmMatch = false;
-        }
-
-        try
-        {
-            await localSettings.SaveSettingAsync(SettingsViewModel.LlmMatchFallbackEndpoint, "");
-            await localSettings.SaveSettingAsync(SettingsViewModel.LlmMatchFallbackModel, "");
-            await localSettings.SaveSettingAsync(SettingsViewModel.LlmMatchFallbackApiKey, "");
-            UpdateLlmMatchStatusIndicator();
-            ShowInfoBar(InfoBarSeverity.Informational, "Cleared backup provider.", 3, "LLM fallback matching");
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(ex, "Failed to clear LLM fallback backup provider");
-            ShowInfoBar(InfoBarSeverity.Error, $"Could not clear backup provider: {ex.Message}", 5, "LLM fallback matching");
-        }
-    }
-
     private async void LlmMatchFallbackTestButton_Click(object sender, RoutedEventArgs e)
     {
         if (_llmTestCts != null) return;
@@ -926,51 +889,26 @@ public sealed partial class SettingsPage : Page
         LlmMatchFallbackTestButton.IsEnabled = false;
         try
         {
-            var primaryResult = await llmTrackMatcher.TestConnectionAsync(ReadPrimaryLlmInputs(), cts.Token);
-            if (cts.IsCancellationRequested) return;
-            _lastPrimaryLlmTest = primaryResult;
-
-            var backup = ReadBackupLlmInputs();
-            LlmMatchTestResult? backupResult = null;
-            if (backup.HasAnyField)
+            var result = await llmTrackMatcher.TestConnectionAsync(ReadPrimaryLlmInputs(), cts.Token);
+            if (!cts.IsCancellationRequested)
             {
-                backupResult = await llmTrackMatcher.TestConnectionAsync(backup, cts.Token);
-                if (cts.IsCancellationRequested) return;
-                _lastBackupLlmTest = backupResult;
-            }
-            else
-            {
-                _lastBackupLlmTest = null;
-            }
-
-            UpdateLlmMatchStatusIndicator();
-
-            if (backupResult is null)
-            {
+                _lastPrimaryLlmTest = result;
+                UpdateLlmMatchStatusIndicator();
                 ShowInfoBar(
-                    primaryResult.Succeeded ? InfoBarSeverity.Success : InfoBarSeverity.Error,
-                    primaryResult.Message,
+                    result.Succeeded ? InfoBarSeverity.Success : InfoBarSeverity.Error,
+                    $"Primary provider: {result.Message}",
                     5,
                     "LLM fallback matching");
-            }
-            else if (primaryResult.Succeeded && backupResult.Succeeded)
-            {
-                ShowInfoBar(InfoBarSeverity.Success, $"Primary: {primaryResult.Message} Backup: {backupResult.Message}", 5, "LLM fallback matching");
-            }
-            else
-            {
-                var severity = primaryResult.Succeeded || backupResult.Succeeded ? InfoBarSeverity.Warning : InfoBarSeverity.Error;
-                ShowInfoBar(severity, $"Primary: {primaryResult.Message} Backup: {backupResult.Message}", 6, "LLM fallback matching");
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.LogWarning(ex, "LLM fallback matching connection test failed");
+            _logger.LogWarning(ex, "LLM fallback matching primary provider test failed");
             if (!cts.IsCancellationRequested)
             {
                 _lastPrimaryLlmTest = new LlmMatchTestResult(false, ex.Message);
                 UpdateLlmMatchStatusIndicator();
-                ShowInfoBar(InfoBarSeverity.Error, $"Connection failed: {ex.Message}", 5, "LLM fallback matching");
+                ShowInfoBar(InfoBarSeverity.Error, $"Primary connection failed: {ex.Message}", 5, "LLM fallback matching");
             }
         }
         finally
