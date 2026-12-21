@@ -11,8 +11,15 @@
 }
 
 [data-slot='doc-title'] h1 {
-	font-size: 3.25rem;
+	font-size: 2.75rem;
+	font-weight: 700;
 	line-height: 1.1;
+}
+
+@media (min-width: 48rem) {
+	[data-slot='doc-title'] h1 {
+		font-size: 4rem;
+	}
 }
 
 .sl-markdown-content a:has(> img) {
