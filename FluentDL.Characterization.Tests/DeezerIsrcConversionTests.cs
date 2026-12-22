@@ -67,6 +67,48 @@ public class DeezerIsrcConversionTests
     }
 
     [TestMethod]
+    public async Task AnAlbumNameInsideAnotherDoesNotCountAsTheNamedAlbum()
+    {
+        var catalog = new FakeCatalog { Lookup = Now with { Readable = true, Album = "Top Hits 2021" }, Search = [Single with { Album = "21" }] };
+
+        var match = await Source(catalog).FindEquivalentAsync(Song("21"), Isrc, CancellationToken.None, isrcOnly: true);
+
+        Assert.AreEqual(MatchKind.Exact, match.Kind);
+        Assert.AreEqual(Single.Id, match.Track?.Id);
+        Assert.AreEqual(IsrcLookupPath, catalog.Paths[0]);
+        CollectionAssert.Contains(catalog.Paths, "/search");
+    }
+
+    [TestMethod]
+    [DataRow("Various Artists")]
+    [DataRow("Hits Label")]
+    public async Task ACompilationOnTheNamedAlbumRanksBelowTheArtistsOwnRelease(string compilationArtist)
+    {
+        var compilation = Single with { Id = "compilation", AlbumId = "compilation-album", Album = "Hits 2020", AlbumArtist = compilationArtist, Rank = 999999 };
+        var own = Single with { Album = "Another Album" };
+        var catalog = new FakeCatalog { Search = [compilation, own] };
+
+        var match = await Source(catalog).FindEquivalentAsync(Song("Hits 2020"), Isrc, CancellationToken.None, isrcOnly: true);
+
+        Assert.AreEqual(MatchKind.Exact, match.Kind);
+        Assert.AreEqual(own.Id, match.Track?.Id);
+        CollectionAssert.Contains(catalog.Paths, "/album/" + compilation.AlbumId);
+    }
+
+    [TestMethod]
+    public async Task ACompilationRecordTypeRanksBelowTheArtistsOwnRelease()
+    {
+        var compilation = Single with { Id = "compilation", AlbumId = "compilation-album", Album = "Hits 2020", AlbumArtist = Artist, AlbumRecordType = "compilation", Rank = 999999 };
+        var own = Single with { Album = "Another Album", AlbumRecordType = "album" };
+        var catalog = new FakeCatalog { Search = [compilation, own] };
+
+        var match = await Source(catalog).FindEquivalentAsync(Song("Hits 2020"), Isrc, CancellationToken.None, isrcOnly: true);
+
+        Assert.AreEqual(MatchKind.Exact, match.Kind);
+        Assert.AreEqual(own.Id, match.Track?.Id);
+    }
+
+    [TestMethod]
     public async Task AReadableCompilationRanksBelowTheArtistsOwnReleaseEvenWithAHigherRank()
     {
         var catalog = new FakeCatalog { Search = [Now with { Readable = true, Rank = 999999 }, Single] };
@@ -195,7 +237,8 @@ public class DeezerIsrcConversionTests
         new(new TidalParsingTests.DictionarySettings([]), null!) { restClient = new RestHelper("https://catalog.test", handler: catalog) };
 
     private sealed record Release(string Id, string AlbumId, string Album, string AlbumArtist, int Rank, bool Readable = true,
-        string Isrc = Isrc, string TrackArtist = Artist, string TrackTitle = Title, bool? PreviewReadable = null, string Duration = "0")
+        string Isrc = Isrc, string TrackArtist = Artist, string TrackTitle = Title, bool? PreviewReadable = null, string Duration = "0",
+        string? AlbumRecordType = null)
     {
         public object Preview() => new { id = Id, title = TrackTitle, readable = PreviewReadable ?? Readable, rank = Rank, duration = Duration,
             artist = new { name = TrackArtist }, album = new { id = AlbumId, title = Album } };
@@ -223,7 +266,7 @@ public class DeezerIsrcConversionTests
                 "/search" => new { data = Search.Select(r => r.Preview()) },
                 IsrcLookupPath => Lookup?.Detail(),
                 _ when path.StartsWith("/track/") => Search.FirstOrDefault(r => path == "/track/" + r.Id)?.Detail(),
-                _ when path.StartsWith("/album/") => new { artist = new { name = Search.First(r => path == "/album/" + r.AlbumId).AlbumArtist } },
+                _ when path.StartsWith("/album/") => new { artist = new { name = Search.First(r => path == "/album/" + r.AlbumId).AlbumArtist }, record_type = Search.First(r => path == "/album/" + r.AlbumId).AlbumRecordType },
                 _ => null,
             };
             AfterRequest?.Invoke(path);
