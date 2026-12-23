@@ -81,7 +81,8 @@ internal sealed class AppUpdateService : IAppUpdateService
         if (!store && offer.Data is GithubUpdate release)
         {
             var directory = Path.Combine(ApplicationData.Current.LocalCacheFolder.Path, "Updates", Guid.NewGuid().ToString("N"));
-            prepared[offer] = await new GithubUpdates(http).DownloadAsync(release, installation, directory, progress, token);
+            // Keep the download, archive extraction and hashing off the UI thread so the window stays responsive.
+            prepared[offer] = await Task.Run(() => new GithubUpdates(http).DownloadAsync(release, installation, directory, progress, token), token);
             return;
         }
         throw new InvalidOperationException("Check for updates again before downloading.");
@@ -96,7 +97,7 @@ internal sealed class AppUpdateService : IAppUpdateService
             return;
         }
         if (store || !prepared.TryGetValue(offer, out var package)) throw new InvalidOperationException("Download the update first.");
-        GithubUpdates.ValidatePackage(package.PackagePath, installation, package.Version);
+        await Task.Run(() => GithubUpdates.ValidatePackage(package.PackagePath, installation, package.Version), token);
         var directory = Path.Combine(Path.GetDirectoryName(package.PackagePath)!, "install-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
         var planPath = Path.Combine(directory, "install-plan.json");

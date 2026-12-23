@@ -90,6 +90,21 @@ public class GithubUpdateTests
     }
 
     [TestMethod]
+    public async Task ReportsThrottledProgressWhileDownloading()
+    {
+        using var files = new Fixture();
+        var bytes = Archive(Package(Manifest(), padding: 300_000));
+        using var http = new HttpClient(new ChunkedReply(bytes, chunkSize: 1024));
+        var update = GithubUpdates.Parse(Release(bytes).ToJsonString(), Installed)!;
+        var reports = new List<double>();
+        await new GithubUpdates(http).DownloadAsync(update, Installed, Path.Combine(files.Root, "download"), new CollectProgress(reports), CancellationToken.None);
+        Assert.IsTrue(reports.All(value => value is >= 0 and <= 100 && value == Math.Floor(value)), "Progress reports must be whole percentages from 0 to 100.");
+        Assert.IsTrue(reports.Count is > 50 and <= 101, $"Expected roughly one progress report per percent, got {reports.Count}.");
+        Assert.IsTrue(reports.Zip(reports.Skip(1), (previous, next) => next > previous).All(increasing => increasing));
+        Assert.AreEqual(100, reports[^1]);
+    }
+
+    [TestMethod]
     [DataRow("hash")]
     [DataRow("truncated")]
     [DataRow("path")]
@@ -121,11 +136,20 @@ public class GithubUpdateTests
 
     private static string Field(string name) => name switch { "Name" => Installed.Name, "Publisher" => Installed.Publisher, "ProcessorArchitecture" => Installed.Architecture, _ => Target.ToString() };
     private static string Manifest() => $"<Package xmlns=\"http://schemas.microsoft.com/appx/manifest/foundation/windows10\"><Identity Name=\"{Installed.Name}\" Publisher=\"{Installed.Publisher}\" ProcessorArchitecture=\"{Installed.Architecture}\" Version=\"{Target}\"/><Applications><Application Id=\"App\" Executable=\"FluentDL.exe\"/></Applications></Package>";
-    private static byte[] Package(string manifest)
+    private static byte[] Package(string manifest, int padding = 0)
     {
         using var buffer = new MemoryStream();
         using (var zip = new ZipArchive(buffer, ZipArchiveMode.Create, true))
-        using (var writer = new StreamWriter(zip.CreateEntry("AppxManifest.xml").Open(), Encoding.UTF8)) writer.Write(manifest);
+        {
+            using (var writer = new StreamWriter(zip.CreateEntry("AppxManifest.xml").Open(), Encoding.UTF8)) writer.Write(manifest);
+            if (padding > 0)
+            {
+                using var payload = zip.CreateEntry("payload.bin", CompressionLevel.NoCompression).Open();
+                var bytes = new byte[padding];
+                new Random(1234).NextBytes(bytes);
+                payload.Write(bytes);
+            }
+        }
         return buffer.ToArray();
     }
     private static byte[] Archive(byte[] package, bool unsafePath = false)
@@ -143,6 +167,37 @@ public class GithubUpdateTests
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
             Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes), RequestMessage = request });
+    }
+    private sealed class ChunkedReply(byte[] bytes, int chunkSize) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new ChunkedStream(bytes, chunkSize)), RequestMessage = request });
+    }
+    private sealed class ChunkedStream(byte[] bytes, int chunkSize) : Stream
+    {
+        private int position;
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => bytes.Length;
+        public override long Position { get => position; set => throw new NotSupportedException(); }
+        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (position >= bytes.Length) return ValueTask.FromResult(0);
+            var count = Math.Min(Math.Min(chunkSize, bytes.Length - position), buffer.Length);
+            bytes.AsSpan(position, count).CopyTo(buffer.Span);
+            position += count;
+            return ValueTask.FromResult(count);
+        }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+    private sealed class CollectProgress(List<double> values) : IProgress<double>
+    {
+        public void Report(double value) => values.Add(value);
     }
     private sealed class Fixture : IDisposable
     {
