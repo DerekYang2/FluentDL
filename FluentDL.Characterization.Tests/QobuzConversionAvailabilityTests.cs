@@ -17,8 +17,8 @@ public class QobuzConversionAvailabilityTests
     [DataRow("Ho Hey", "3")]
     [DataRow("The Lumineers", "2")]
     [DataRow("Another Album", "2")]
-    [DataRow("NOW: The Hits Of Spring 2013", "1")]
-    public async Task IsrcSearchPrefersTheNamedAlbumThenTheArtistsFirstRelease(string albumName, string expected)
+    [DataRow("NOW: The Hits Of Spring 2013", "2")] // The artist's own release elsewhere beats a compilation on the named album.
+    public async Task IsrcSearchPrefersTheNamedAlbumThenTheArtistsOwnRelease(string albumName, string expected)
     {
         const string isrc = "USDMG1260805";
         var calls = 0;
@@ -31,9 +31,9 @@ public class QobuzConversionAvailabilityTests
             Assert.AreEqual("10", query["limit"]);
             return Reply(new { tracks = new { items = new[]
             {
-                Release(1, "NOW: The Hits Of Spring 2013", "Various Artists"),
-                Release(2, "The Lumineers (Deluxe Edition)", "The Lumineers"),
-                Release(3, "Ho Hey", "The Lumineers"),
+                Release(1, "NOW: The Hits Of Spring 2013", "Various Artists", isrc: isrc),
+                Release(2, "The Lumineers (Deluxe Edition)", "The Lumineers", isrc: isrc),
+                Release(3, "Ho Hey", "The Lumineers", isrc: isrc),
             } } });
         }));
 
@@ -43,13 +43,98 @@ public class QobuzConversionAvailabilityTests
         Assert.AreEqual(MatchKind.Exact, match.Kind);
         Assert.AreEqual(expected, match.Track?.Id);
         Assert.AreEqual(1, calls);
-
-        static object Release(int id, string album, string albumArtist) => new
-        {
-            id, title = "Ho Hey", isrc, streamable = true, displayable = true, performer = new { name = "The Lumineers" },
-            album = new { title = album, artist = new { name = albumArtist } },
-        };
     }
+
+    [TestMethod]
+    [DataRow("Various Artists")]
+    [DataRow("Hits Label")]
+    public async Task CompilationOnNamedAlbumRanksBelowTheArtistsOwnRelease(string compilationArtist)
+    {
+        using var http = new HttpClient(new Handler(_ => Reply(new { tracks = new { items = new[]
+        {
+            Release(1, "Hits 2020", compilationArtist),
+            Release(2, "Other Album", "The Lumineers"),
+        } } })));
+
+        var match = await Source(http).FindEquivalentAsync(Song("Hits 2020"), Isrc, CancellationToken.None, isrcOnly: true);
+
+        Assert.AreEqual("2", match.Track?.Id);
+        Assert.AreEqual(MatchKind.Exact, match.Kind);
+    }
+
+    [TestMethod]
+    public async Task AlbumNameInsideACompilationsNameIsNotANamedAlbum()
+    {
+        using var http = new HttpClient(new Handler(_ => Reply(new { tracks = new { items = new[]
+        {
+            Release(1, "Top Hits 2021", "Various Artists"),
+            Release(2, "Other Album", "The Lumineers"),
+        } } })));
+
+        var match = await Source(http).FindEquivalentAsync(Song("21"), Isrc, CancellationToken.None, isrcOnly: true);
+
+        Assert.AreEqual("2", match.Track?.Id);
+        Assert.AreEqual(MatchKind.Exact, match.Kind);
+    }
+
+    [TestMethod]
+    public async Task CompilationReleaseTypeRanksBelowAnArtistsOwnReleaseEvenWithTheAlbumArtist()
+    {
+        using var http = new HttpClient(new Handler(_ => Reply(new { tracks = new { items = new[]
+        {
+            Release(1, "Album", "The Lumineers", releaseType: "compilation"),
+            Release(2, "Other Album", "The Lumineers"),
+        } } })));
+
+        var match = await Source(http).FindEquivalentAsync(Song("Album"), Isrc, CancellationToken.None, isrcOnly: true);
+
+        Assert.AreEqual("2", match.Track?.Id);
+    }
+
+    [TestMethod]
+    public async Task OfficialReleaseBeatsAnUnofficialReleaseOnTheSameAlbum()
+    {
+        using var http = new HttpClient(new Handler(_ => Reply(new { tracks = new { items = new[]
+        {
+            Release(1, "Album", "The Lumineers", official: false),
+            Release(2, "Album", "The Lumineers", official: true),
+        } } })));
+
+        var match = await Source(http).FindEquivalentAsync(Song("Album"), Isrc, CancellationToken.None, isrcOnly: true);
+
+        Assert.AreEqual("2", match.Track?.Id);
+    }
+
+    [TestMethod]
+    public async Task ReleaseCreditingTheSourceArtistBeatsAnotherArtistInTheSameTier()
+    {
+        using var http = new HttpClient(new Handler(_ => Reply(new { tracks = new { items = new[]
+        {
+            Release(1, "Album", "Various Artists", performer: "Cover Band"),
+            Release(2, "Album", "Various Artists"),
+        } } })));
+
+        var match = await Source(http).FindEquivalentAsync(Song("Album"), Isrc, CancellationToken.None, isrcOnly: true);
+
+        Assert.AreEqual("2", match.Track?.Id);
+    }
+
+    [TestMethod]
+    public async Task EqualReleasesKeepTheSearchOrder()
+    {
+        using var http = new HttpClient(new Handler(_ => Reply(new { tracks = new { items = new[]
+        {
+            Release(2, "Album", "The Lumineers", releaseType: "album", official: true),
+            Release(1, "Album", "The Lumineers", releaseType: "album", official: true),
+        } } })));
+
+        var match = await Source(http).FindEquivalentAsync(Song("Album"), Isrc, CancellationToken.None, isrcOnly: true);
+
+        Assert.AreEqual("2", match.Track?.Id);
+    }
+
+    private static SongSearchObject Song(string albumName) =>
+        new() { Title = "Ho Hey", Artists = "The Lumineers", AlbumName = albumName };
 
     [TestMethod]
     [DataRow(false, false)]
@@ -173,6 +258,13 @@ public class QobuzConversionAvailabilityTests
     private static object Track(int id, bool? streamable = true, bool? displayable = true, string isrc = Isrc) => new
     {
         id, title = "Song", isrc, streamable, displayable, performers = "Artist, MainArtist", performer = new { name = "Artist" },
+    };
+
+    private static object Release(int id, string album, string albumArtist, string isrc = Isrc, string? releaseType = null,
+        bool? official = null, string performer = "The Lumineers") => new
+    {
+        id, title = "Ho Hey", isrc, streamable = true, displayable = true, performer = new { name = performer },
+        album = new { title = album, artist = new { name = albumArtist }, release_type = releaseType, is_official = official },
     };
 
     private static QobuzSource Source(HttpClient http)

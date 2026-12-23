@@ -333,7 +333,7 @@ internal sealed partial class DeezerSource
             // Deezer's ISRC lookup can return a compilation or a withdrawn copy. Use it directly only when it's
             // streamable and from the song's album; otherwise search for the artist's own release.
             var direct = await GetTrackFromISRC(isrc, token, requireReadable: true);
-            var songObj = direct != null && FuzzyMatch.IsSubstring(song.AlbumName ?? "", direct.AlbumName ?? "")
+            var songObj = direct != null && ReleaseMatch.IsNamedAlbum(song.AlbumName, direct.AlbumName)
                 ? direct
                 : await SearchIsrcCandidatesAsync(song, isrc, token) ?? direct;
             token.ThrowIfCancellationRequested();
@@ -468,7 +468,7 @@ internal sealed partial class DeezerSource
             .Select(GetTrackPreview)
             .Where(track => track.Id.Length > 0 && ArtistsMatch(song.Artists, track.Artists)
                 && PruneTitle(track.Title).Replace("radioedit", "") == title)
-            .OrderByDescending(track => FuzzyMatch.IsSubstring(song.AlbumName, track.AlbumName))
+            .OrderByDescending(track => ReleaseMatch.IsNamedAlbum(song.AlbumName, track.AlbumName))
             .DistinctBy(track => track.Id)
             .Take(IsrcTrackDetailLimit);
 
@@ -485,32 +485,41 @@ internal sealed partial class DeezerSource
 
         if (verified.Count == 1) return GetTrackFromJsonElement(verified[0]);
 
-        // Deezer's track payloads omit the album artist. Check each verified release's album once.
-        var albumArtists = new Dictionary<string, string?>();
-        var candidates = new List<(SongSearchObject Track, bool Compilation)>();
+        // Deezer's track payloads omit the album artist and release type. Check each verified release's album once.
+        var albumDetails = new Dictionary<string, (string? Artist, string? ReleaseType)>();
+        var candidates = new List<IsrcCandidate>();
         foreach (var detail in verified)
         {
             token.ThrowIfCancellationRequested();
             detail.TryGetProperty("album", out var trackAlbum);
             var albumId = trackAlbum.ValueKind == JsonValueKind.Object ? trackAlbum.SafeGetString("id") : null;
             var albumArtist = GetArtistName(trackAlbum);
-            if (string.IsNullOrWhiteSpace(albumArtist) && !string.IsNullOrEmpty(albumId) && !albumArtists.TryGetValue(albumId, out albumArtist))
+            var releaseType = trackAlbum.ValueKind == JsonValueKind.Object ? trackAlbum.SafeGetString("record_type") : null;
+            if ((string.IsNullOrWhiteSpace(albumArtist) || releaseType == null) && !string.IsNullOrEmpty(albumId))
             {
-                var album = await restClient.FetchJsonElement("album/" + albumId, token);
-                albumArtists[albumId] = albumArtist = GetArtistName(album);
+                if (!albumDetails.TryGetValue(albumId, out var details))
+                {
+                    var album = await restClient.FetchJsonElement("album/" + albumId, token);
+                    details = (GetArtistName(album), album.SafeGetString("record_type"));
+                    albumDetails[albumId] = details;
+                }
+                albumArtist ??= details.Artist;
+                releaseType ??= details.ReleaseType;
             }
-            candidates.Add((GetTrackFromJsonElement(detail)!,
-                string.Equals(albumArtist ?? GetArtistName(detail), "Various Artists", StringComparison.OrdinalIgnoreCase)));
+            candidates.Add(new IsrcCandidate(GetTrackFromJsonElement(detail)!, albumArtist ?? GetArtistName(detail), releaseType));
         }
 
-        return ChooseIsrcMatch(candidates, song.AlbumName);
+        return ChooseIsrcMatch(candidates, song.AlbumName, song.Artists);
     }
 
-    internal static SongSearchObject? ChooseIsrcMatch(IEnumerable<(SongSearchObject Track, bool Compilation)> candidates, string albumName) =>
-        candidates.OrderByDescending(c => FuzzyMatch.IsSubstring(albumName, c.Track.AlbumName))
-            .ThenBy(c => c.Compilation)
+    internal sealed record IsrcCandidate(SongSearchObject Track, string? AlbumArtist, string? ReleaseType, bool? Official = null);
+
+    internal static SongSearchObject? ChooseIsrcMatch(IEnumerable<IsrcCandidate> candidates, string? albumName, string? sourceArtists = null) =>
+        candidates
+            .OrderBy(c => ReleaseMatch.Key(albumName, c.Track.AlbumName, c.AlbumArtist, c.Track.Artists, c.ReleaseType, c.Official, sourceArtists))
             .ThenByDescending(c => long.TryParse(c.Track.Rank, NumberStyles.Integer, CultureInfo.InvariantCulture, out var rank) ? rank : 0)
-            .Select(c => c.Track).FirstOrDefault();
+            .Select(c => c.Track)
+            .FirstOrDefault();
 
     public async Task AdvancedSearch(ICollection<SongSearchObject> itemSource, string artistName, string trackName, string albumName, CancellationToken token, int offset = 0, int limit = 25, bool clearResults = true)
     {

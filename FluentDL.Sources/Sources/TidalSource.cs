@@ -540,22 +540,9 @@ internal sealed class TidalSource : ISourceSession, IAccountLogin, ISearchSource
             .OrderBy(c => c.Compilation ? (c.Named ? 2 : 3) : (c.Named ? 0 : 1)).ThenBy(c => c.order)
             .Select(c => c.Track).FirstOrDefault();
 
-    // Names match when one's words start the other's: Qobuz calls the radio edit's single "Get Lucky", which TIDAL
-    // calls "Get Lucky (Radio Edit - feat. ...)", and editions add to the name. A name found further in doesn't
-    // count, so the album "21" doesn't match the compilation "Top Hits 2021".
-    internal static bool AlbumNamesMatch(string? wanted, string? candidate)
-    {
-        var (a, b) = (AlbumWords(wanted), AlbumWords(candidate));
-        var (shorter, longer) = a.Length <= b.Length ? (a, b) : (b, a);
-        return shorter.Length > 0 && longer.Take(shorter.Length).SequenceEqual(shorter);
-    }
-
-    // Apostrophes join a word ("Don't", "Don’t" and "Dont" are all "dont"); any other punctuation separates words,
-    // whether ASCII or not. Accents are removed from each word after splitting.
-    private static string[] AlbumWords(string? name) =>
-        Regex.Split(Regex.Replace(TextNormalization.TransliterateCyrillic((name ?? "").ToLowerInvariant()), @"['\u2018\u2019\u02BC`]", ""), @"[^\p{L}\p{M}\p{Nd}]+")
-            .Select(TextNormalization.RemoveAccentsAndSymbols)
-            .Where(word => word.Length > 0).ToArray();
+    // Album names match when one starts the other, word by word. "Get Lucky" in the middle of a compilation's name
+    // doesn't count, as the album "21" doesn't match "Top Hits 2021".
+    internal static bool AlbumNamesMatch(string? wanted, string? candidate) => ReleaseMatch.AlbumNamesMatch(wanted, candidate);
 
     private static bool IsCompilation(JsonApiDocument document, JsonElement track) =>
         document.Related(track, "albums").FirstOrDefault() is { ValueKind: JsonValueKind.Object } album

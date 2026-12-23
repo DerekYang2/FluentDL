@@ -149,7 +149,7 @@ namespace FluentDL.Services.Sources
 
         // Qobuz has no ISRC lookup, only a text search, so a result counts only when its ISRC is the one asked for
         // (bug 8: the top result was returned unchecked, and the HTTP client was used before sign-in).
-        public async Task<Track?> SearchISRC(string isrc, CancellationToken cancellationToken = default, string? albumName = null)
+        public async Task<Track?> SearchISRC(string isrc, CancellationToken cancellationToken = default, string? albumName = null, string? artists = null)
         {
             if (!HttpClientInitialized)
             {
@@ -184,7 +184,7 @@ namespace FluentDL.Services.Sources
                     if (jsonArray != null)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        return ChooseIsrcMatch(jsonArray.Select(item => item.ToObject<Track>()), isrc, albumName);
+                        return ChooseIsrcMatch(jsonArray.Select(item => item.ToObject<Track>()), isrc, albumName, artists);
                     }
                 }
             }
@@ -196,12 +196,38 @@ namespace FluentDL.Services.Sources
             return null;
         }
 
-        internal static Track? ChooseIsrcMatch(IEnumerable<Track?> candidates, string isrc, string? albumName) =>
+        internal Track? ChooseIsrcMatch(IEnumerable<Track?> candidates, string isrc, string? albumName, string? artists = null) =>
             candidates.OfType<Track>()
                 .Where(track => IsAvailableConversionTrack(track) && string.Equals(track.Isrc, isrc, StringComparison.OrdinalIgnoreCase))
-                .OrderByDescending(track => FuzzyMatch.IsSubstring(albumName ?? "", track.Album?.Title ?? ""))
-                .ThenBy(track => string.Equals(track.Album?.Artist?.Name, "Various Artists", StringComparison.OrdinalIgnoreCase))
+                .Select((track, order) => (Track: track, Order: order, Key: ReleaseMatch.Key(
+                    albumName, track.Album?.Title, AlbumArtists(track.Album), string.Join(", ", GetTrackArtists(track)),
+                    ReleaseTypeOf(track.Album), track.Album?.IsOfficial, artists)))
+                .OrderBy(candidate => candidate.Key)
+                .ThenBy(candidate => candidate.Order)
+                .Select(candidate => candidate.Track)
                 .FirstOrDefault();
+
+        private static string? AlbumArtists(Album? album)
+        {
+            var names = new List<string>();
+            if (!string.IsNullOrWhiteSpace(album?.Artist?.Name)) names.Add(album.Artist.Name.Trim());
+            foreach (var artist in album?.Artists ?? [])
+            {
+                var name = artist?.Name?.Trim();
+                if (!string.IsNullOrWhiteSpace(name) && !names.Contains(name, StringComparer.OrdinalIgnoreCase)) names.Add(name);
+            }
+            return names.Count > 0 ? string.Join(", ", names) : null;
+        }
+
+        private static string? ReleaseTypeOf(Album? album)
+        {
+            var types = new[] { album?.ReleaseType, album?.ProductType }
+                .Where(type => !string.IsNullOrWhiteSpace(type))
+                .Select(type => type!.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            return types.Length > 0 ? string.Join(" ", types) : null;
+        }
 
         private async Task<T?> GetCatalogAsync<T>(string endpoint, CancellationToken token = default)
         {
