@@ -1,15 +1,16 @@
 <Project>
   <!--
-    Gives a FluentDL build a separate package identity, so UI tests can install it next to the real app without
-    touching the real app's settings, queue or backups. Nothing imports this file by default:
-    tools/ui-tests/Install-DevPackage.ps1 passes it as CustomAfterMicrosoftCommonTargets. FluentDL.csproj and
-    Package.appxmanifest stay unchanged.
+    Gives a FluentDL build a separate package identity, so UI tests can install next to the real app without
+    touching the real app's settings, queue or backups. Debug builds already use Package.Dev.appxmanifest directly;
+    UI test and preview scripts pass or import this file to rewrite the manifest in their own output folders.
+    Package.appxmanifest stays unchanged.
   -->
   <PropertyGroup Condition="'$(MSBuildProjectName)' == 'FluentDL'">
     <FluentDLDevManifest>$(MSBuildProjectDirectory)\$(IntermediateOutputPath)Package.Dev.appxmanifest</FluentDLDevManifest>
     <FluentDLDevNamespaces>
       &lt;Namespace Prefix="m" Uri="http://schemas.microsoft.com/appx/manifest/foundation/windows10" /&gt;
       &lt;Namespace Prefix="mp" Uri="http://schemas.microsoft.com/appx/2014/phone/manifest" /&gt;
+      &lt;Namespace Prefix="uap" Uri="http://schemas.microsoft.com/appx/manifest/uap/windows10" /&gt;
       &lt;Namespace Prefix="com" Uri="http://schemas.microsoft.com/appx/manifest/com/windows10" /&gt;
       &lt;Namespace Prefix="desktop" Uri="http://schemas.microsoft.com/appx/manifest/desktop/windows10" /&gt;
     </FluentDLDevNamespaces>
@@ -24,6 +25,10 @@
              Query="/m:Package/m:Identity/@Name" Value="DerekYang2.FluentDL.Dev" />
     <XmlPoke XmlInputPath="$(FluentDLDevManifest)" Namespaces="$(FluentDLDevNamespaces)"
              Query="/m:Package/m:Properties/m:DisplayName" Value="FluentDL (Dev)" />
+    <XmlPoke XmlInputPath="$(FluentDLDevManifest)" Namespaces="$(FluentDLDevNamespaces)"
+             Query="//uap:VisualElements/@DisplayName" Value="FluentDL (Dev)" />
+    <XmlPoke XmlInputPath="$(FluentDLDevManifest)" Namespaces="$(FluentDLDevNamespaces)"
+             Query="//uap:VisualElements/@Description" Value="FluentDL (Dev)" />
     <XmlPoke XmlInputPath="$(FluentDLDevManifest)" Namespaces="$(FluentDLDevNamespaces)"
              Query="/m:Package/mp:PhoneIdentity/@PhoneProductId" Value="$(FluentDLDevPhoneProductId)" />
     <XmlPoke XmlInputPath="$(FluentDLDevManifest)" Namespaces="$(FluentDLDevNamespaces)"

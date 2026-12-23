@@ -42,6 +42,14 @@
     <!-- PackageSelect\BuildPackages.cs is a standalone 'dotnet run' script, not part of the app. -->
     <Compile Remove="PackageSelect\**" />
   </ItemGroup>
+  <!-- Debug builds deploy as FluentDL (Dev) (DerekYang2.FluentDL.Dev), so Visual Studio can run them next to an
+       installed Store FluentDL without replacing it or its data. Release builds keep Package.appxmanifest and the
+       Store identity. Declaring AppxManifest here also stops the MSIX targets from adding Package.appxmanifest. -->
+  <ItemGroup Condition="'$(Configuration)' == 'Debug'">
+    <AppxManifest Include="Package.Dev.appxmanifest">
+      <SubType>Designer</SubType>
+    </AppxManifest>
+  </ItemGroup>
   <!-- Assets\ffmpeg holds an audio-only ffmpeg build for each platform, from https://github.com/DerekYang2/ffmpeg-audio.
        Each build packs its own platform's copy as Assets\ffmpeg\bin\ffmpeg.exe, where FFmpegRunner looks for it. -->
   <ItemGroup>
