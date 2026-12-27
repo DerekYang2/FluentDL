@@ -6,6 +6,9 @@ using FluentDL.Cli.Pipeline;
 using FluentDL.Cli.Protocol;
 using FluentDL.Cli.Settings;
 using FluentDL.Core.Sources;
+using FluentDL.Services.Playlists;
+using FluentDL.Services.Sources;
+using Microsoft.Extensions.DependencyInjection;
 using Serilog;
 
 namespace FluentDL.Cli;
@@ -151,6 +154,7 @@ internal static class Program
                 CliCommandKind.Match => await RunMatchAsync(options, output, writeSingleJson, stdout, Console.Error, cts.Token),
                 CliCommandKind.UpdateYtdlp => await RunUpdateYtdlpAsync(options, output, writeSingleJson, stdout, Console.Error, cts.Token),
                 CliCommandKind.PlaylistsList => await RunPlaylistsListAsync(options, output, writeSingleJson, stdout, Console.Error, cts.Token),
+                CliCommandKind.PlaylistsDebug => await RunPlaylistsDebugAsync(options, stdout, Console.Error, cts.Token),
                 CliCommandKind.PlaylistsTracks => await RunPlaylistsTracksAsync(
                     options,
                     output,
@@ -631,6 +635,160 @@ internal static class Program
         else
             writeSingleJson(response.ToJson());
         return response.Ok ? 0 : 1;
+    }
+
+    private static async Task<int> RunPlaylistsDebugAsync(
+        CliOptions options,
+        TextWriter stdout,
+        TextWriter stderr,
+        CancellationToken ct)
+    {
+        var result = new Dictionary<string, object?>();
+        CliSettingsService settings;
+        try
+        {
+            settings = CliSettingsService.Load(options.SettingsPath, diagnostics: stderr);
+        }
+        catch (Exception ex)
+        {
+            result["ok"] = false;
+            result["stage"] = "settings";
+            result["error"] = ex.Message;
+            result["exception"] = DescribeException(ex);
+            stdout.WriteLine(JsonSerializer.Serialize(result, PrettyJsonOptions));
+            return 1;
+        }
+
+        result["settingsSource"] = settings.SourceKind;
+        result["settingsPath"] = settings.SourcePath;
+        if (!string.IsNullOrWhiteSpace(settings.WarningHint))
+            result["settingsWarning"] = settings.WarningHint;
+
+        var converter = new CliAudioConverter();
+        SourceServices.Configure(settings, converter);
+        await using var serviceProvider = FluentDLBackendFactory.BuildServiceProvider(settings, converter);
+        var spotify = serviceProvider.GetRequiredService<SpotifySource>();
+        spotify.SkipWebPlayerFallback = true;
+
+        try
+        {
+            var connect = await spotify.ConnectAsync();
+            result["connect"] = new Dictionary<string, object?>
+            {
+                ["connected"] = connect.Connected,
+                ["message"] = connect.Message,
+            };
+            result["signedIn"] = spotify.IsSignedInForPlaylists;
+            result["userId"] = spotify.UserAccountId;
+            if (!spotify.IsSignedInForPlaylists)
+            {
+                result["ok"] = false;
+                result["stage"] = "connect";
+                result["error"] = "Spotify playlist sign-in is not active. Run 'fluentdl auth login spotify --settings <path>' first.";
+                result["authorizationFailure"] = spotify.LastAuthorizationFailure;
+                stdout.WriteLine(JsonSerializer.Serialize(result, PrettyJsonOptions));
+                return 1;
+            }
+
+            var diagnostic = await spotify.DiagnoseOwnedPlaylistsAsync(ct);
+            var dumpDirectory = Path.Combine(
+                Path.GetTempPath(),
+                "fluentdl-spotify-debug",
+                DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N")[..8]);
+            Directory.CreateDirectory(dumpDirectory);
+            var pages = new List<Dictionary<string, object?>>();
+            for (var i = 0; i < diagnostic.Pages.Count; i++)
+            {
+                var page = diagnostic.Pages[i];
+                var rawFile = Path.Combine(dumpDirectory, $"page-{i:D2}-offset-{page.RequestedOffset}.json");
+                await File.WriteAllTextAsync(rawFile, page.RawJson, ct);
+                pages.Add(new Dictionary<string, object?>
+                {
+                    ["requestedOffset"] = page.RequestedOffset,
+                    ["responseOffset"] = page.ResponseOffset,
+                    ["total"] = page.Total,
+                    ["itemCount"] = page.ItemCount,
+                    ["nullItems"] = page.NullItems,
+                    ["invalidIds"] = page.InvalidIds,
+                    ["duplicateIds"] = page.DuplicateIds,
+                    ["missingOwners"] = page.MissingOwners,
+                    ["ownedItems"] = page.OwnedItems,
+                    ["anomalies"] = page.Anomalies,
+                    ["rawFile"] = rawFile,
+                });
+            }
+
+            result["diagnostic"] = new Dictionary<string, object?>
+            {
+                ["userId"] = diagnostic.UserId,
+                ["pageCount"] = diagnostic.PageCount,
+                ["returnedItems"] = diagnostic.ReturnedItems,
+                ["ownedItems"] = diagnostic.OwnedItems,
+                ["anomalies"] = diagnostic.Anomalies,
+                ["rawPagesDirectory"] = dumpDirectory,
+                ["pages"] = pages,
+            };
+
+            try
+            {
+                var owned = await spotify.GetOwnedPlaylistsAsync(ct);
+                result["strictListing"] = new Dictionary<string, object?>
+                {
+                    ["ok"] = true,
+                    ["count"] = owned.Count,
+                    ["playlists"] = owned.Select(playlist => new Dictionary<string, object?>
+                    {
+                        ["id"] = playlist.Id,
+                        ["name"] = playlist.Name,
+                        ["url"] = playlist.Url.AbsoluteUri,
+                    }).ToArray(),
+                };
+            }
+            catch (Exception ex)
+            {
+                result["strictListing"] = new Dictionary<string, object?>
+                {
+                    ["ok"] = false,
+                    ["exception"] = DescribeException(ex),
+                };
+            }
+
+            result["ok"] = true;
+            stdout.WriteLine(JsonSerializer.Serialize(result, PrettyJsonOptions));
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            result["ok"] = false;
+            result["error"] = ex.Message;
+            result["exception"] = DescribeException(ex);
+            stdout.WriteLine(JsonSerializer.Serialize(result, PrettyJsonOptions));
+            return 1;
+        }
+    }
+
+    private static Dictionary<string, object?> DescribeException(Exception exception)
+    {
+        var chain = new List<Dictionary<string, object?>>();
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            chain.Add(new Dictionary<string, object?>
+            {
+                ["type"] = current.GetType().FullName,
+                ["message"] = current.Message,
+                ["hResult"] = current.HResult,
+                ["source"] = current.Source,
+                ["detail"] = current.ToString(),
+            });
+        }
+
+        return new Dictionary<string, object?>
+        {
+            ["type"] = exception.GetType().FullName,
+            ["message"] = exception.Message,
+            ["detail"] = exception.ToString(),
+            ["chain"] = chain,
+        };
     }
 
     private static async Task<int> RunPlaylistsTracksAsync(

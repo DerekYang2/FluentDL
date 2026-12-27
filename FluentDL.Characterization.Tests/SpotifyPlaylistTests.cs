@@ -113,6 +113,87 @@ public class SpotifyPlaylistTests
     }
 
     [TestMethod]
+    public async Task OwnedListingStopsAtNullNextWhenTotalCountsUnavailableItems()
+    {
+        using var fixture = new Fixture();
+        fixture.Http.ListResponder = _ =>
+        {
+            var items = Enumerable.Range(1, 15).Select(i => new Dictionary<string, object?>
+            {
+                ["id"] = Id(i),
+                ["name"] = "Playlist " + i,
+                ["owner"] = new { id = i == 1 ? "other-user" : "user" },
+            }).ToArray();
+            return new Dictionary<string, object?>
+            {
+                ["total"] = 16,
+                ["offset"] = 0,
+                ["limit"] = 50,
+                ["next"] = null,
+                ["items"] = items,
+            };
+        };
+        var owned = await fixture.Client.GetOwnedAsync(CancellationToken.None);
+        Assert.AreEqual(14, owned.Count);
+        Assert.AreEqual(1, fixture.Http.ListCalls);
+    }
+
+    [TestMethod]
+    public async Task OwnedListingSkipsNullInvalidDuplicateAndOwnerlessEntriesAcrossPages()
+    {
+        using var fixture = new Fixture();
+        fixture.Http.ListResponder = offset => offset == 0
+            ? new Dictionary<string, object?>
+            {
+                ["total"] = 8,
+                ["offset"] = 0,
+                ["next"] = "https://api.spotify.com/v1/me/playlists?limit=50&offset=50",
+                ["items"] = new object?[]
+                {
+                    null,
+                    new { id = (string?)null, name = "No id", owner = new { id = "user" } },
+                    new { id = "short", name = "Invalid id", owner = new { id = "user" } },
+                    new { id = Id(2), name = "No owner" },
+                    new { id = Id(3), name = "Null owner", owner = new { id = (string?)null } },
+                    new { id = Id(1), name = "First", owner = new { id = "user" } },
+                    new { id = Id(4), name = (string?)null, owner = new { id = "user" } },
+                    new { id = Id(5), name = "Followed", owner = new { id = "other-user" } },
+                },
+            }
+            : new Dictionary<string, object?>
+            {
+                ["total"] = 9,
+                ["offset"] = 50,
+                ["next"] = null,
+                ["items"] = new object?[]
+                {
+                    new { id = Id(1), name = "First repeated", owner = new { id = "user" } },
+                    new { id = Id(6), name = "Last", owner = new { id = "user" } },
+                },
+            };
+        var owned = await fixture.Client.GetOwnedAsync(CancellationToken.None);
+        CollectionAssert.AreEqual(new[] { Id(1), Id(6), Id(4) }, owned.Select(p => p.Id).ToArray());
+        Assert.AreEqual("Untitled playlist", owned.Single(p => p.Id == Id(4)).Name);
+        Assert.AreEqual(2, fixture.Http.ListCalls);
+    }
+
+    [TestMethod]
+    public async Task OwnedListingDoesNotFollowNextLinkToAnotherHost()
+    {
+        using var fixture = new Fixture();
+        fixture.Http.ListResponder = _ => new Dictionary<string, object?>
+        {
+            ["total"] = 2,
+            ["offset"] = 0,
+            ["next"] = "https://example.com/v1/me/playlists?offset=50",
+            ["items"] = new object[] { new { id = Id(1), name = "First", owner = new { id = "user" } } },
+        };
+        var owned = await fixture.Client.GetOwnedAsync(CancellationToken.None);
+        Assert.AreEqual(1, owned.Count);
+        Assert.AreEqual(1, fixture.Http.ListCalls);
+    }
+
+    [TestMethod]
     [DataRow(403, PlaylistCreationStatus.Partial)]
     [DataRow(429, PlaylistCreationStatus.Partial)]
     [DataRow(503, PlaylistCreationStatus.Uncertain)]
@@ -366,6 +447,7 @@ public class SpotifyPlaylistTests
     {
         internal List<JsonElement?> Tracks = [];
         internal int Creates, Appends, Calls, ListCalls, ListPageSize = 50;
+        internal Func<int, object>? ListResponder;
         internal bool Public, LoseAppend, CancelAppend, ChangeSnapshotOnPage, WrongVisibility, FailPostWriteRead, ChangeBeforeAppend;
         internal bool DelayedReadback, ChangeContentsOnPage;
         internal int DriftAfterAppend, ChangeContentsAfterAppend, ReadStarts;
@@ -391,11 +473,17 @@ public class SpotifyPlaylistTests
             {
                 ListCalls++;
                 var offset = int.Parse(query["offset"]!);
-                var items = Enumerable.Range(offset, Math.Min(ListPageSize, 3 - offset)).Select(i => new
+                if (ListResponder is not null) return Reply(ListResponder(offset));
+                var start = Math.Min(offset, 3);
+                var items = Enumerable.Range(start, Math.Min(ListPageSize, 3 - start)).Select(i => new
                 {
                     id = Id(9000 + i), name = "Playlist " + i, owner = new { id = i == 1 ? "other-user" : "user" },
-                });
-                return Reply(new { total = 3, offset, items });
+                }).ToArray();
+                var nextOffset = start + items.Length;
+                var next = nextOffset < 3
+                    ? $"https://api.spotify.com/v1/me/playlists?limit={ListPageSize}&offset={nextOffset}"
+                    : null;
+                return Reply(new { total = 3, offset, limit = ListPageSize, next, items });
             }
             if (path == "/v1/me/playlists")
             {

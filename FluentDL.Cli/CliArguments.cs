@@ -12,6 +12,7 @@ public enum CliCommandKind
     UpdateYtdlp,
     PlaylistsList,
     PlaylistsTracks,
+    PlaylistsDebug,
     Search,
     Match,
     ConfigPath,
@@ -1302,7 +1303,10 @@ public static class CliArguments
         if (string.Equals(sub, "tracks", StringComparison.OrdinalIgnoreCase))
             return ParsePlaylistsTracks(args[1..]);
 
-        return new CliParseResult(null, $"Unknown playlists subcommand '{sub}'. Use 'playlists list', 'playlists tracks', or 'playlists --help'.");
+        if (string.Equals(sub, "debug", StringComparison.OrdinalIgnoreCase) || string.Equals(sub, "diagnose", StringComparison.OrdinalIgnoreCase))
+            return ParsePlaylistsDebug(args[1..]);
+
+        return new CliParseResult(null, $"Unknown playlists subcommand '{sub}'. Use 'playlists list', 'playlists tracks', 'playlists debug', or 'playlists --help'.");
     }
 
     private static CliParseResult ParsePlaylistsList(string[] args)
@@ -1346,6 +1350,47 @@ public static class CliArguments
             new CliOptions(
                 Command: CliCommandKind.PlaylistsList,
                 Sources: sources,
+                Quality: CliQuality.Lossless,
+                OutputDirectory: null,
+                SettingsPath: settingsPath,
+                RemoveDone: false,
+                StrictIsrc: false,
+                DryRun: false,
+                OutputFormat: outputFormat),
+            null);
+    }
+
+    private static CliParseResult ParsePlaylistsDebug(string[] args)
+    {
+        string? settingsPath = null;
+        var outputFormat = CliOutputFormat.Auto;
+
+        for (var i = 0; i < args.Length; i++)
+        {
+            var token = args[i];
+            if (IsHelpToken(token))
+                return Success(CliCommandKind.Help);
+
+            if (TryReadValueOption(args, ref i, "--settings", out var rawSettings, out var error))
+            {
+                if (error is not null) return new CliParseResult(null, error);
+                settingsPath = rawSettings;
+                continue;
+            }
+
+            if (TryReadOutputFormatFlag(token, ref outputFormat, out var formatError))
+            {
+                if (formatError is not null) return new CliParseResult(null, formatError);
+                continue;
+            }
+
+            return new CliParseResult(null, $"Unknown option '{token}' for playlists debug.");
+        }
+
+        return new CliParseResult(
+            new CliOptions(
+                Command: CliCommandKind.PlaylistsDebug,
+                Sources: [SourceIds.Spotify],
                 Quality: CliQuality.Lossless,
                 OutputDirectory: null,
                 SettingsPath: settingsPath,

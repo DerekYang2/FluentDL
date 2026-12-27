@@ -49,6 +49,7 @@ internal sealed partial class SpotifySource : ISourceSession, ISearchSource, ILi
         }
     }
     public Task<IReadOnlyList<OwnedPlaylist>> GetOwnedPlaylistsAsync(CancellationToken token) => playlists.GetOwnedAsync(token);
+    internal Task<SpotifyOwnedDiagnostic> DiagnoseOwnedPlaylistsAsync(CancellationToken token) => playlists.DiagnoseOwnedAsync(token);
     public Task<IReadOnlyList<string>> GetPlaylistTrackIdsAsync(string id, CancellationToken token) => playlists.GetOwnedTrackIdsAsync(id, token);
     public Task<PlaylistCreationResult> CreatePlaylistAsync(PlaylistCreationRequest request, IProgress<int>? progress, CancellationToken token) => playlists.CreateAsync(request, progress, token);
 

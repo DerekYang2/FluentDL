@@ -153,4 +153,22 @@ public sealed class CliArgumentsTests
         Assert.True(help.IsSuccess);
         Assert.Equal(CliCommandKind.Help, help.Options!.Command);
     }
+
+    [Fact]
+    public void PlaylistsDebug_ParsesSettingsAndRejectsUnknownOptions()
+    {
+        var parsed = CliArguments.Parse(["playlists", "debug", "--settings", @"C:\s.json", "--json"]);
+        Assert.True(parsed.IsSuccess, parsed.Error);
+        Assert.Equal(CliCommandKind.PlaylistsDebug, parsed.Options!.Command);
+        Assert.Equal(@"C:\s.json", parsed.Options.SettingsPath);
+        Assert.Equal([SourceIds.Spotify], parsed.Options.Sources);
+
+        var alias = CliArguments.Parse(["playlists", "diagnose"]);
+        Assert.True(alias.IsSuccess, alias.Error);
+        Assert.Equal(CliCommandKind.PlaylistsDebug, alias.Options!.Command);
+
+        var rejected = CliArguments.Parse(["playlists", "debug", "--bogus"]);
+        Assert.False(rejected.IsSuccess);
+        Assert.False(string.IsNullOrWhiteSpace(rejected.Error));
+    }
 }

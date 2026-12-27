@@ -9,6 +9,27 @@ namespace FluentDL.Services.Playlists;
 
 internal sealed record SpotifyPlaylistSession(string UserId, object Identity, Func<CancellationToken, Task<string>> AccessToken);
 
+internal sealed record SpotifyOwnedPageDiagnostic(
+    int RequestedOffset,
+    int? ResponseOffset,
+    int? Total,
+    int ItemCount,
+    int NullItems,
+    int InvalidIds,
+    int DuplicateIds,
+    int MissingOwners,
+    int OwnedItems,
+    IReadOnlyList<string> Anomalies,
+    string RawJson);
+
+internal sealed record SpotifyOwnedDiagnostic(
+    string UserId,
+    int PageCount,
+    int ReturnedItems,
+    int OwnedItems,
+    IReadOnlyList<string> Anomalies,
+    IReadOnlyList<SpotifyOwnedPageDiagnostic> Pages);
+
 internal sealed class SpotifyPlaylistClient(Func<SpotifyPlaylistSession?> session, HttpClient? transport = null, ProviderRequestPolicy? requests = null)
 {
     private const string BaseUrl = "https://api.spotify.com/v1/";
@@ -75,29 +96,167 @@ internal sealed class SpotifyPlaylistClient(Func<SpotifyPlaylistSession?> sessio
         var active = Current();
         var playlists = new List<OwnedPlaylist>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        int offset = 0;
-        int? total = null;
-        while (true)
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        var endpoint = "me/playlists?limit=50&offset=0";
+        const int maxPages = 500;
+        var pages = 0;
+        while (endpoint is not null && pages < maxPages && visited.Add(endpoint))
         {
-            using var page = await Send($"me/playlists?limit=50&offset={offset}", null, active, token);
+            pages++;
+            using var page = await Send(endpoint, null, active, token);
             var root = page.RootElement;
-            var count = root.GetProperty("total").GetInt32();
-            total ??= count;
-            if (count != total || root.GetProperty("offset").GetInt32() != offset) throw new JsonException("Spotify changed the playlist listing during pagination.");
-            var items = root.GetProperty("items");
+            if (root.ValueKind != JsonValueKind.Object) break;
+            if (!root.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array) break;
             foreach (var item in items.EnumerateArray())
             {
-                var id = item.GetProperty("id").GetString()!;
-                if (!ValidId(id) || !seen.Add(id)) throw new JsonException("Spotify returned an invalid or repeated playlist.");
-                if (item.GetProperty("owner").GetProperty("id").GetString() == active.UserId)
-                    playlists.Add(new(id, item.GetProperty("name").GetString() ?? "Untitled playlist", Url(id)));
+                if (item.ValueKind != JsonValueKind.Object) continue;
+                var id = item.TryGetProperty("id", out var idElement) && idElement.ValueKind == JsonValueKind.String
+                    ? idElement.GetString() : null;
+                if (!ValidId(id) || !seen.Add(id!)) continue;
+                if (!item.TryGetProperty("owner", out var owner) || owner.ValueKind != JsonValueKind.Object) continue;
+                if (!owner.TryGetProperty("id", out var ownerId) || ownerId.ValueKind != JsonValueKind.String) continue;
+                if (ownerId.GetString() != active.UserId) continue;
+                var name = item.TryGetProperty("name", out var nameElement) && nameElement.ValueKind == JsonValueKind.String
+                    ? nameElement.GetString() ?? "Untitled playlist" : "Untitled playlist";
+                playlists.Add(new(id!, name, Url(id!)));
             }
-            offset += items.GetArrayLength();
-            if (offset == total) break;
-            if (offset > total || items.GetArrayLength() == 0) throw new JsonException("Incomplete Spotify playlist listing.");
+            endpoint = NextEndpoint(root);
         }
         Current(active);
         return playlists.OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
+    }
+
+    private static string? NextEndpoint(JsonElement root)
+    {
+        if (!root.TryGetProperty("next", out var next) || next.ValueKind != JsonValueKind.String) return null;
+        var raw = next.GetString();
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        if (!Uri.TryCreate(raw, UriKind.Absolute, out var uri)
+            || uri.Scheme != Uri.UriSchemeHttps
+            || !uri.Host.Equals("api.spotify.com", StringComparison.OrdinalIgnoreCase)
+            || !uri.IsDefaultPort
+            || !uri.AbsolutePath.StartsWith("/v1/", StringComparison.Ordinal))
+            return null;
+        var endpoint = uri.PathAndQuery["/v1/".Length..];
+        return endpoint.Length > 0 ? endpoint : null;
+    }
+
+    internal async Task<SpotifyOwnedDiagnostic> DiagnoseOwnedAsync(CancellationToken token)
+    {
+        var active = Current();
+        var pages = new List<SpotifyOwnedPageDiagnostic>();
+        var allAnomalies = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        int offset = 0;
+        int? firstTotal = null;
+        int returned = 0;
+        int owned = 0;
+        const int maxPages = 200;
+        while (pages.Count < maxPages)
+        {
+            var body = await SendBodyAsync($"me/playlists?limit=50&offset={offset}", null, active, token);
+            using var document = JsonDocument.Parse(body);
+            var root = document.RootElement;
+            var anomalies = new List<string>();
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                anomalies.Add($"Response root is {root.ValueKind}, expected object.");
+                allAnomalies.Add($"Page at offset {offset}: {anomalies[^1]}");
+                pages.Add(new(offset, null, null, 0, 0, 0, 0, 0, 0, anomalies, body));
+                break;
+            }
+
+            int? total = root.TryGetProperty("total", out var totalElement)
+                && totalElement.ValueKind == JsonValueKind.Number && totalElement.TryGetInt32(out var parsedTotal) ? parsedTotal : null;
+            if (total is null) anomalies.Add("Missing or non-integer 'total'.");
+            else if (firstTotal is null) firstTotal = total;
+            else if (total != firstTotal) anomalies.Add($"'total' changed from {firstTotal} to {total}.");
+
+            int? responseOffset = root.TryGetProperty("offset", out var offsetElement)
+                && offsetElement.ValueKind == JsonValueKind.Number && offsetElement.TryGetInt32(out var parsedOffset) ? parsedOffset : null;
+            if (responseOffset is null) anomalies.Add("Missing or non-integer 'offset'.");
+            else if (responseOffset != offset) anomalies.Add($"Response offset {responseOffset} does not match requested offset {offset}.");
+
+            if (!root.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
+            {
+                anomalies.Add("Missing or non-array 'items'.");
+                allAnomalies.AddRange(anomalies.Select(message => $"Page at offset {offset}: {message}"));
+                pages.Add(new(offset, responseOffset, total, 0, 0, 0, 0, 0, 0, anomalies, body));
+                break;
+            }
+
+            int itemCount = 0, nullItems = 0, invalidIds = 0, duplicateIds = 0, missingOwners = 0, ownedItems = 0;
+            foreach (var item in items.EnumerateArray())
+            {
+                var index = itemCount++;
+                if (item.ValueKind == JsonValueKind.Null)
+                {
+                    nullItems++;
+                    anomalies.Add($"items[{index}] is null.");
+                    continue;
+                }
+                if (item.ValueKind != JsonValueKind.Object)
+                {
+                    anomalies.Add($"items[{index}] is {item.ValueKind}, expected object.");
+                    continue;
+                }
+
+                string? id = item.TryGetProperty("id", out var idElement) && idElement.ValueKind == JsonValueKind.String
+                    ? idElement.GetString() : null;
+                if (!ValidId(id))
+                {
+                    invalidIds++;
+                    anomalies.Add($"items[{index}] has invalid id {(id is null ? "null" : $"\"{id}\"")}: {ShowJson(item)}");
+                }
+                else if (!seen.Add(id!))
+                {
+                    duplicateIds++;
+                    anomalies.Add($"items[{index}] repeats playlist id \"{id}\".");
+                }
+
+                if (!item.TryGetProperty("owner", out var owner) || owner.ValueKind != JsonValueKind.Object)
+                {
+                    missingOwners++;
+                    anomalies.Add($"items[{index}] is missing an owner object.");
+                }
+                else
+                {
+                    string? ownerId = owner.TryGetProperty("id", out var ownerIdElement)
+                        && ownerIdElement.ValueKind == JsonValueKind.String ? ownerIdElement.GetString() : null;
+                    if (string.IsNullOrEmpty(ownerId))
+                    {
+                        missingOwners++;
+                        anomalies.Add($"items[{index}] owner.id is null or missing.");
+                    }
+                    else if (ownerId == active.UserId && ValidId(id))
+                    {
+                        ownedItems++;
+                    }
+                }
+
+                if (!item.TryGetProperty("name", out var nameElement) || nameElement.ValueKind != JsonValueKind.String)
+                    anomalies.Add($"items[{index}] is missing a string name.");
+            }
+
+            returned += itemCount;
+            owned += ownedItems;
+            allAnomalies.AddRange(anomalies.Select(message => $"Page at offset {offset}: {message}"));
+            pages.Add(new(offset, responseOffset, total, itemCount, nullItems, invalidIds, duplicateIds, missingOwners, ownedItems, anomalies, body));
+            if (itemCount == 0)
+            {
+                if (firstTotal is null || offset < firstTotal.Value)
+                    allAnomalies.Add($"Page at offset {offset} returned zero items before total {firstTotal?.ToString() ?? "unknown"} was reached.");
+                break;
+            }
+
+            offset += itemCount;
+            if (firstTotal is not null && offset >= firstTotal.Value) break;
+        }
+
+        if (pages.Count >= maxPages)
+            allAnomalies.Add($"Stopped after {maxPages} pages at offset {offset}.");
+        Current(active);
+        return new SpotifyOwnedDiagnostic(active.UserId, pages.Count, returned, owned, allAnomalies, pages);
     }
 
     internal Task<IReadOnlyList<string>> GetOwnedTrackIdsAsync(string id, CancellationToken token)
@@ -178,7 +337,10 @@ internal sealed class SpotifyPlaylistClient(Func<SpotifyPlaylistSession?> sessio
         throw new PlaylistWriteRejected("Spotify did not provide stable playlist contents after three read checks. No further tracks were sent. Check the playlist before trying again.", uncertain: true);
     }
 
-    private async Task<JsonDocument> Send(string endpoint, object? body, SpotifyPlaylistSession account, CancellationToken token)
+    private async Task<JsonDocument> Send(string endpoint, object? body, SpotifyPlaylistSession account, CancellationToken token) =>
+        JsonDocument.Parse(await SendBodyAsync(endpoint, body, account, token));
+
+    private async Task<string> SendBodyAsync(string endpoint, object? body, SpotifyPlaylistSession account, CancellationToken token)
     {
         Current(account);
         var accessToken = await account.AccessToken(token);
@@ -193,6 +355,7 @@ internal sealed class SpotifyPlaylistClient(Func<SpotifyPlaylistSession?> sessio
         }, token, allowRetries: body == null);
         if (!response.IsSuccessStatusCode)
         {
+            var responseBody = await response.Content.ReadAsStringAsync(token);
             var hint = response.StatusCode switch
             {
                 HttpStatusCode.Unauthorized => "Spotify user authorization expired. Sign in again at Settings > Authentication > Spotify.",
@@ -200,13 +363,20 @@ internal sealed class SpotifyPlaylistClient(Func<SpotifyPlaylistSession?> sessio
                 HttpStatusCode.TooManyRequests => "Spotify is rate limiting requests. Wait before trying again.",
                 _ => $"Spotify refused the playlist request, HTTP {(int)response.StatusCode}.",
             };
+            if (!string.IsNullOrWhiteSpace(responseBody))
+                hint += $" Spotify response: {ShowText(responseBody, 1000)}";
             if (body == null) throw new HttpRequestException(hint, null, response.StatusCode);
             throw new PlaylistWriteRejected(hint, uncertain: (int)response.StatusCode >= 500);
         }
         if (!ReferenceEquals(session()?.Identity, account.Identity))
             throw new PlaylistWriteRejected("The Spotify account changed during the request. Check the playlist before trying again.", uncertain: body != null);
-        return JsonDocument.Parse(await response.Content.ReadAsStringAsync(token));
+        return await response.Content.ReadAsStringAsync(token);
     }
+
+    private static string ShowJson(JsonElement item) => ShowText(item.GetRawText(), 240);
+
+    private static string ShowText(string text, int limit) =>
+        text.Length <= limit ? text : text[..limit] + $"... ({text.Length} chars)";
 
     private static Uri Url(string id) => new("https://open.spotify.com/playlist/" + id);
 }
