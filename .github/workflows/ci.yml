@@ -43,7 +43,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
-      # Windows builds of fluentdl-cli bundle the real ffmpeg.exe, not its LFS pointer.
+      # Windows builds of fluentdl bundle the real ffmpeg.exe, not its LFS pointer.
       - if: runner.os == 'Windows'
         uses: ./.github/actions/lfs-pull
       - uses: actions/setup-dotnet@v4

@@ -4,7 +4,8 @@ Generates the Homebrew formula (Formula/fluentdl-cli.rb) for fluentdl-cli.
 
 .DESCRIPTION
 Writes a Homebrew formula for the self-contained macOS (arm64, x64) and Linux (arm64, x64) tar.gz archives attached to
-a cli-v* GitHub release. Each archive bundles fluentdl and its minimal audio-only ffmpeg binary.
+a cli-v* GitHub release. Each archive bundles fluentdl, the fluentdl-cli compatibility alias, and its minimal
+audio-only ffmpeg binary.
 
 .EXAMPLE
 ./scripts/generate-homebrew-formula.ps1 -Version 0.1.1 -OsxArm64Sha256 <hash> -OsxX64Sha256 <hash> -LinuxArm64Sha256 <hash> -LinuxX64Sha256 <hash> -OutFile Formula/fluentdl-cli.rb
@@ -78,14 +79,16 @@ class FluentdlCli < Formula
 
   def install
     libexec.install Dir["*"]
-    chmod 0755, libexec/"fluentdl"
+    chmod 0755, libexec/"fluentdl", libexec/"fluentdl-cli"
     ffmpeg = libexec/"Assets/ffmpeg/bin/ffmpeg"
     chmod 0755, ffmpeg if ffmpeg.exist?
     bin.write_exec_script libexec/"fluentdl"
+    bin.write_exec_script libexec/"fluentdl-cli"
   end
 
   test do
     assert_match "fluentdl config set", shell_output("#{bin}/fluentdl --help")
+    assert_match "fluentdl config set", shell_output("#{bin}/fluentdl-cli --help")
     settings = testpath/"settings.json"
     settings.write("{}\n")
     ENV["FLUENTDL_SETTINGS_PATH"] = settings.to_s

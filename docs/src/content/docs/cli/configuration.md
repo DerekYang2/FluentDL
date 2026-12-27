@@ -1,9 +1,9 @@
 ---
 title: Sign-in and configuration
-description: Configure fluentdl-cli settings, sign in with OAuth or tokens, use environment variables, and understand Windows desktop settings sharing.
+description: Configure fluentdl settings, sign in with OAuth or tokens, use environment variables, and understand Windows desktop settings sharing.
 ---
 
-`fluentdl-cli` stores its own settings in a platform-standard configuration file and never modifies FluentDL Desktop's settings.
+`fluentdl` stores its own settings in a platform-standard configuration file and never modifies FluentDL Desktop's settings.
 
 ## Settings file locations
 
@@ -13,8 +13,8 @@ description: Configure fluentdl-cli settings, sign in with OAuth or tokens, use 
 | **macOS** | `~/Library/Application Support/fluentdl-cli/settings.json` (folder `0700`, file `0600`) |
 | **Linux / WSL2** | `$XDG_CONFIG_HOME/fluentdl-cli/settings.json` or `~/.config/fluentdl-cli/settings.json` (folder `0700`, file `0600`) |
 
-- **Windows with FluentDL Desktop:** `fluentdl-cli` reads Desktop's saved sign-ins read-only and overlays any CLI settings on top in memory. Running `config set` or `auth login` writes only to the CLI's own `settings.json`.
-- **WSL2:** WSL2 runs Linux, so `fluentdl-cli` uses `~/.config/fluentdl-cli/settings.json` and does not read Windows Desktop settings automatically.
+- **Windows with FluentDL Desktop:** `fluentdl` reads Desktop's saved sign-ins read-only and overlays any CLI settings on top in memory. Running `config set` or `auth login` writes only to the CLI's own `settings.json`.
+- **WSL2:** WSL2 runs Linux, so `fluentdl` uses `~/.config/fluentdl-cli/settings.json` and does not read Windows Desktop settings automatically.
 - **First-run warning:** Until a settings file exists (or `--settings` / `FLUENTDL_*` overrides are supplied), commands include a `"No FluentDL settings found..."` warning while still allowing unauthenticated searches. Once you save your first setting or sign in, the warning disappears.
 
 Point any command at a different settings file with `--settings <path>` or `FLUENTDL_SETTINGS_PATH`.
@@ -25,17 +25,17 @@ Use `auth login` for services that use OAuth:
 
 ```bash
 # TIDAL downloads and playlists (PKCE flow)
-fluentdl-cli auth login tidal
+fluentdl auth login tidal
 
 # Spotify private playlists and owned playlists (loopback OAuth)
-fluentdl-cli auth login spotify
+fluentdl auth login spotify
 
 # Inspect active sign-ins (booleans only, never prints secrets)
-fluentdl-cli auth status
+fluentdl auth status
 
 # Remove a saved OAuth session from the CLI settings file
-fluentdl-cli auth logout tidal
-fluentdl-cli auth logout spotify
+fluentdl auth logout tidal
+fluentdl auth logout spotify
 ```
 
 Pass `--no-browser` over SSH, in WSL2, or in headless terminals so `auth login` prints the authorization URL instead of launching a browser.
@@ -52,25 +52,25 @@ Use `config` to inspect and update `settings.json`. Pass `--stdin` when setting 
 
 ```bash
 # Save secrets via stdin
-fluentdl-cli config set deezer-arl --stdin
-fluentdl-cli config set qobuz-user-id <id>
-fluentdl-cli config set qobuz-auth-token --stdin
+fluentdl config set deezer-arl --stdin
+fluentdl config set qobuz-user-id <id>
+fluentdl config set qobuz-auth-token --stdin
 
 # Save non-secret preferences
-fluentdl-cli config set download-dir ~/Music
-fluentdl-cli config set subfolders true
-fluentdl-cli config set replaygain true
+fluentdl config set download-dir ~/Music
+fluentdl config set subfolders true
+fluentdl config set replaygain true
 
 # Remove a setting
-fluentdl-cli config unset deezer-arl
+fluentdl config unset deezer-arl
 
 # Inspect settings (secret keys display true/false only) and file path
-fluentdl-cli config show
-fluentdl-cli config path
+fluentdl config show
+fluentdl config path
 ```
 
 :::tip[Values starting with `-`]
-If a value starts with a hyphen (`-`), pass `--` before the value (for example `fluentdl-cli config set file-wildcard -- "- {title}"`) or use `--stdin`.
+If a value starts with a hyphen (`-`), pass `--` before the value (for example `fluentdl config set file-wildcard -- "- {title}"`) or use `--stdin`.
 :::
 
 ### LLM fallback matching (optional)
@@ -79,20 +79,20 @@ LLM fallback matching is off by default and runs only when ISRC and standard met
 
 ```bash
 # Choose a provider preset or pass a full OpenAI-compatible base URL
-fluentdl-cli config set llm-match-endpoint groq
+fluentdl config set llm-match-endpoint groq
 
 # Save the API key without putting it in shell history
-fluentdl-cli config set llm-match-api-key --stdin
+fluentdl config set llm-match-api-key --stdin
 
 # List the endpoint's available chat model IDs (JSON output)
-fluentdl-cli config models
+fluentdl config models
 
 # Set one model or an ordered comma-separated fallback list
-fluentdl-cli config set llm-match-model "<primary-model-id>,<fallback-model-id>"
+fluentdl config set llm-match-model "<primary-model-id>,<fallback-model-id>"
 
 # Enable it and check readiness
-fluentdl-cli config set llm-match-enabled true
-fluentdl-cli check-settings --json
+fluentdl config set llm-match-enabled true
+fluentdl check-settings --json
 ```
 
 Endpoint presets are `groq`, `gemini`, `openrouter`, `xai`, `openai`, and `ollama`. Pass a full base URL for other OpenAI-compatible services such as LM Studio. Remote endpoints require HTTPS and an API key; plain HTTP is allowed only for localhost, so Ollama and LM Studio work without a key. `config set` accepts presets or base URLs; FluentDL adds `/chat/completions` when it calls the endpoint, and `config models` queries the matching `/models` path and filters out non-chat models.
@@ -100,13 +100,13 @@ Endpoint presets are `groq`, `gemini`, `openrouter`, `xai`, `openai`, and `ollam
 To add a backup provider:
 
 ```bash
-fluentdl-cli config set llm-match-fallback-endpoint gemini
-fluentdl-cli config set llm-match-fallback-api-key --stdin
-fluentdl-cli config models --fallback
-fluentdl-cli config set llm-match-fallback-model "<backup-model-id>"
+fluentdl config set llm-match-fallback-endpoint gemini
+fluentdl config set llm-match-fallback-api-key --stdin
+fluentdl config models --fallback
+fluentdl config set llm-match-fallback-model "<backup-model-id>"
 ```
 
-Models are tried in the order given. The backup provider takes over when the primary provider fails or hits a rate limit. `check-settings --json` reports `"llmMatching": true` when LLM fallback matching is enabled and at least one provider is configured. On Windows, `fluentdl-cli` reads FluentDL Desktop's saved settings, including LLM fallback settings, read-only and overlays CLI settings on top in memory. See [AI fallback matching](/FluentDL/ai-fallback-matching/) for guardrails and Desktop setup.
+Models are tried in the order given. The backup provider takes over when the primary provider fails or hits a rate limit. `check-settings --json` reports `"llmMatching": true` when LLM fallback matching is enabled and at least one provider is configured. On Windows, `fluentdl` reads FluentDL Desktop's saved settings, including LLM fallback settings, read-only and overlays CLI settings on top in memory. See [AI fallback matching](/FluentDL/ai-fallback-matching/) for guardrails and Desktop setup.
 
 ### Supported config keys and environment variables
 
@@ -147,7 +147,7 @@ Additionally, `FLUENTDL_SETTINGS_PATH` selects the settings file path when `--se
 Run `check-settings --json` to see where settings loaded from, which sources have credentials ready, whether LLM fallback matching is ready (`llmMatching`), and whether FFmpeg was found:
 
 ```bash
-fluentdl-cli check-settings --json
+fluentdl check-settings --json
 ```
 
 It prints compact JSON with boolean readiness flags (`sources.qobuz`, `sources.tidal`, `sources.deezer`, `sources.spotify`, `sources.spotifyUser`, `llmMatching`, `ffmpegAvailable`) and never exposes secrets.

@@ -3,11 +3,11 @@ title: Troubleshooting
 description: Fixes for expired sign-ins, failed downloads, wrong matches, metadata saving, and CLI issues.
 ---
 
-Streaming services change their web players and APIs occasionally, which can break sign-ins or downloads until FluentDL adapts. First check **Settings > Authentication > Service Access** in the desktop app (or `fluentdl-cli check-settings` in the CLI), then check the [Issues page](https://github.com/DerekYang2/FluentDL/issues) for known issues.
+Streaming services change their web players and APIs occasionally, which can break sign-ins or downloads until FluentDL adapts. First check **Settings > Authentication > Service Access** in the desktop app (or `fluentdl check-settings` in the CLI), then check the [Issues page](https://github.com/DerekYang2/FluentDL/issues) for known issues.
 
 ## Deezer downloads stopped working
 
-Your ARL cookie has likely expired. ARLs last a few weeks or months. [Get a new ARL](/FluentDL/services/deezer/#get-your-arl) and save it in Settings (or with `fluentdl-cli config set deezer-arl --stdin`).
+Your ARL cookie has likely expired. ARLs last a few weeks or months. [Get a new ARL](/FluentDL/services/deezer/#get-your-arl) and save it in Settings (or with `fluentdl config set deezer-arl --stdin`).
 
 ## Qobuz shows Not Logged In
 
@@ -22,7 +22,7 @@ Qobuz may have updated its web player's app ID and secret. [Get a new ID and tok
 
 - If TIDAL blocks the embedded sign-in window in FluentDL Desktop, press **Open in my browser instead**, complete sign-in, copy the full **Page not found** redirect URL, and paste it into FluentDL. See [TIDAL](/FluentDL/services/tidal/).
 - Free TIDAL accounts cannot download audio. You need an active TIDAL subscription or trial.
-- In `fluentdl-cli auth login tidal`, always paste the redirect URL from the same invocation that printed the authorize URL (each run generates a fresh PKCE state).
+- In `fluentdl auth login tidal`, always paste the redirect URL from the same invocation that printed the authorize URL (each run generates a fresh PKCE state).
 
 ## YouTube downloads fail
 
@@ -41,9 +41,9 @@ Another app may have the audio file open, which locks it on Windows. Stop playin
 
 ## FluentDL CLI issues
 
-- **Verify setup first:** Run `fluentdl-cli check-settings` and `fluentdl-cli auth status` to see which sources and FFmpeg are detected.
-- **macOS Gatekeeper blocks `fluentdl-cli`:** Run `xattr -dr com.apple.quarantine <extracted-folder>` on browser-downloaded archives, or install via [Homebrew](/FluentDL/cli/#homebrew-macos-and-linux).
-- **Moved `settings.json` from Windows to Linux or macOS:** Windows DPAPI OAuth blobs (`tidal_download_session`, `spotify_user_session`) cannot be decrypted on another OS. Run `fluentdl-cli auth login tidal` or `auth login spotify` again on the target machine.
+- **Verify setup first:** Run `fluentdl check-settings` and `fluentdl auth status` to see which sources and FFmpeg are detected.
+- **macOS Gatekeeper blocks `fluentdl`:** Run `xattr -dr com.apple.quarantine <extracted-folder>` on browser-downloaded archives, or install via [Homebrew](/FluentDL/cli/#homebrew-macos-and-linux).
+- **Moved `settings.json` from Windows to Linux or macOS:** Windows DPAPI OAuth blobs (`tidal_download_session`, `spotify_user_session`) cannot be decrypted on another OS. Run `fluentdl auth login tidal` or `auth login spotify` again on the target machine.
 - **YouTube skipped during download:** Under default `--quality lossless`, YouTube is skipped unless you pass `--allow-lossy`, use `--sources youtube`, or pass a direct YouTube URL.
 
 ## Report a bug

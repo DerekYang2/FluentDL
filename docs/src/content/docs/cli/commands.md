@@ -1,9 +1,9 @@
 ---
 title: Commands
-description: Complete command reference for fluentdl-cli, including search, match, download, playlists, stream, and exit codes.
+description: Complete command reference for fluentdl, including search, match, download, playlists, stream, and exit codes.
 ---
 
-Run `fluentdl-cli --help` at any time for the built-in usage summary. All commands emit structured JSON or JSONL on stdout and diagnostics on stderr. Examples below use Fleetwood Mac's *Dreams* (`USWB11301111`), *Rumours*, and Spotify's official *This Is Fleetwood Mac* playlist.
+Run `fluentdl --help` at any time for the built-in usage summary. All commands emit structured JSON or JSONL on stdout and diagnostics on stderr. Examples below use Fleetwood Mac's *Dreams* (`USWB11301111`), *Rumours*, and Spotify's official *This Is Fleetwood Mac* playlist.
 
 ## `search`
 
@@ -11,10 +11,10 @@ Search tracks across one or more services and print JSON candidates.
 
 ```bash
 # Free-text search
-fluentdl-cli search "Dreams Fleetwood Mac" --sources qobuz,tidal,deezer,youtube --limit 5
+fluentdl search "Dreams Fleetwood Mac" --sources qobuz,tidal,deezer,youtube --limit 5
 
 # Structured search
-fluentdl-cli search --title "Dreams" --artist "Fleetwood Mac" --sources qobuz,tidal,deezer
+fluentdl search --title "Dreams" --artist "Fleetwood Mac" --sources qobuz,tidal,deezer
 ```
 
 | Option | Description |
@@ -30,7 +30,7 @@ fluentdl-cli search --title "Dreams" --artist "Fleetwood Mac" --sources qobuz,ti
 Match one track (via flags) or a batch (JSON on stdin) across every requested source, returning per-source match quality, IDs, URLs, and duration deltas.
 
 ```bash
-fluentdl-cli match --title "Dreams" --artist "Fleetwood Mac" --isrc USWB11301111 --sources qobuz,tidal,deezer,youtube
+fluentdl match --title "Dreams" --artist "Fleetwood Mac" --isrc USWB11301111 --sources qobuz,tidal,deezer,youtube
 ```
 
 | Option | Description |
@@ -48,19 +48,19 @@ Download tracks, albums, or playlists by URL, metadata flags, `--input <file>`, 
 
 ```bash
 # Direct track, album, or playlist URLs (Spotify, TIDAL, Qobuz, Deezer, or YouTube)
-fluentdl-cli download "https://open.spotify.com/track/0ofHAoxe9vBkTCp2UQIavz" --out ~/Music
-fluentdl-cli download "https://open.spotify.com/album/1bt6q2SruMsBtcerNVtpZB" --out ~/Music
-fluentdl-cli download "https://open.spotify.com/playlist/37i9dQZF1DZ06evO00KN2M" --out ~/Music
+fluentdl download "https://open.spotify.com/track/0ofHAoxe9vBkTCp2UQIavz" --out ~/Music
+fluentdl download "https://open.spotify.com/album/1bt6q2SruMsBtcerNVtpZB" --out ~/Music
+fluentdl download "https://open.spotify.com/playlist/37i9dQZF1DZ06evO00KN2M" --out ~/Music
 
 # Preview matches without writing files
-fluentdl-cli download "https://open.spotify.com/track/0ofHAoxe9vBkTCp2UQIavz" --dry-run
+fluentdl download "https://open.spotify.com/track/0ofHAoxe9vBkTCp2UQIavz" --dry-run
 
 # By metadata or ISRC (include --artist with --title for TIDAL and Deezer)
-fluentdl-cli download --title "Dreams" --artist "Fleetwood Mac" --out ~/Music
-fluentdl-cli download --isrc USWB11301111 --out ~/Music
+fluentdl download --title "Dreams" --artist "Fleetwood Mac" --out ~/Music
+fluentdl download --isrc USWB11301111 --out ~/Music
 
 # From a saved JSON batch file
-fluentdl-cli download --input tracks.json --out ~/Music
+fluentdl download --input tracks.json --out ~/Music
 ```
 
 | Option | Description |
@@ -84,7 +84,7 @@ fluentdl-cli download --input tracks.json --out ~/Music
 - **Spotify is metadata-only:** Passing a Spotify track, album, or playlist URL resolves metadata and ISRCs from Spotify, then downloads from `--sources` (default `qobuz,tidal,deezer`).
 - **Include `--artist` with `--title`:** TIDAL and Deezer require an artist check and reject title-only queries when `--isrc` is omitted.
 - **YouTube lossless gate:** Under default `--quality lossless`, YouTube is skipped unless you pass `--allow-lossy`, set `--sources youtube` alone, or pass a direct YouTube URL without excluding `youtube` from `--sources`. YouTube FLAC output is encoded as 16-bit / 48 kHz (`-sample_fmt s16`) with the YouTube URL saved in tags so a later lossless download can upgrade it.
-- **Existing files are never overwritten:** `fluentdl-cli` enforces `overwrite = false` in memory even if FluentDL Desktop has overwrite enabled. Existing tracks report `"Already on disk"` and are skipped, except when a lossless Qobuz, TIDAL, or Deezer download upgrades an earlier YouTube fallback file.
+- **Existing files are never overwritten:** `fluentdl` enforces `overwrite = false` in memory even if FluentDL Desktop has overwrite enabled. Existing tracks report `"Already on disk"` and are skipped, except when a lossless Qobuz, TIDAL, or Deezer download upgrades an earlier YouTube fallback file.
 - **Output directory fallback:** When `--out` is omitted, `download` uses `musicFolders[0]` from the JSON payload, then `download-dir` from settings (or `FLUENTDL_DOWNLOAD_DIR`).
 
 ## `playlists`
@@ -94,7 +94,7 @@ fluentdl-cli download --input tracks.json --out ~/Music
 List owned playlists across signed-in accounts as JSON:
 
 ```bash
-fluentdl-cli playlists list --sources spotify,tidal,qobuz,deezer
+fluentdl playlists list --sources spotify,tidal,qobuz,deezer
 ```
 
 ### `playlists tracks`
@@ -103,10 +103,10 @@ Fetch all tracks from a public or owned playlist by URL, by `--source` + `--id`,
 
 ```bash
 # Single JSON response
-fluentdl-cli playlists tracks --url "https://open.spotify.com/playlist/37i9dQZF1DZ06evO00KN2M"
+fluentdl playlists tracks --url "https://open.spotify.com/playlist/37i9dQZF1DZ06evO00KN2M"
 
 # Stream JSONL status, playlist, track chunk, and done events
-fluentdl-cli playlists tracks --url "https://open.spotify.com/playlist/37i9dQZF1DZ06evO00KN2M" --jsonl
+fluentdl playlists tracks --url "https://open.spotify.com/playlist/37i9dQZF1DZ06evO00KN2M" --jsonl
 ```
 
 Supports Spotify (including `spotify:playlist:<id>` URIs), TIDAL, Qobuz, Deezer, and YouTube playlists.

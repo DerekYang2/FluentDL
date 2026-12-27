@@ -44,4 +44,18 @@
   <ItemGroup Condition="Exists('..\FluentDL\Assets\ffmpeg\licenses') and $(TargetFramework.Contains('-windows'))">
     <Content Include="..\FluentDL\Assets\ffmpeg\licenses\*.txt" Link="Assets\ffmpeg\licenses\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+
+  <!-- The apphost is a small launcher that loads fluentdl.dll beside it, so a copy under the old name keeps scripts
+       that call fluentdl-cli working. -->
+  <Target Name="CopyFluentdlCliAlias" AfterTargets="Build" Condition="'$(UseAppHost)' == 'true'">
+    <Copy SourceFiles="$(TargetDir)$(AssemblyName)$(_NativeExecutableExtension)"
+          DestinationFiles="$(TargetDir)fluentdl-cli$(_NativeExecutableExtension)"
+          SkipUnchangedFiles="true" />
+  </Target>
+
+  <Target Name="CopyFluentdlCliAliasOnPublish" AfterTargets="Publish" Condition="'$(UseAppHost)' == 'true'">
+    <Copy SourceFiles="$(PublishDir)$(AssemblyName)$(_NativeExecutableExtension)"
+          DestinationFiles="$(PublishDir)fluentdl-cli$(_NativeExecutableExtension)"
+          SkipUnchangedFiles="true" />
+  </Target>
 </Project>

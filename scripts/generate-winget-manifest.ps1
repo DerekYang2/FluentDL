@@ -4,8 +4,8 @@ Generates the winget multi-file manifest for fluentdl-cli (DerekYang2.FluentDL.C
 
 .DESCRIPTION
 Writes the version, installer and en-US locale manifests (schema 1.28.0) for the portable win-x64 and win-arm64
-ZIPs that the CLI release workflow attaches to the GitHub release. The ZIPs hold fluentdl.exe at their root.
-Validate the output with: winget validate --manifest <OutDir>
+ZIPs that the CLI release workflow attaches to the GitHub release. The ZIPs hold fluentdl.exe and the fluentdl-cli.exe
+compatibility alias at their root. Validate the output with: winget validate --manifest <OutDir>
 
 .EXAMPLE
 ./scripts/generate-winget-manifest.ps1 -Version 1.0.0 -X64Sha256 <hash> -Arm64Sha256 <hash> -OutDir out/winget
@@ -58,7 +58,8 @@ ManifestVersion: $manifestVersion
 "@
 
 # ArchiveBinariesDependOnPath puts the extracted folder on PATH instead of linking only fluentdl.exe, because the
-# self-contained app loads the .NET runtime, hydrate-plugin.json and the bundled ffmpeg.exe from beside the exe.
+# self-contained app loads the .NET runtime, hydrate-plugin.json and the bundled ffmpeg.exe from beside the exe. The
+# folder also holds fluentdl-cli.exe, so both command names work.
 $installerManifest = @"
 # yaml-language-server: `$schema=https://aka.ms/winget-manifest.installer.$manifestVersion.schema.json
 
@@ -73,6 +74,7 @@ NestedInstallerFiles:
 ArchiveBinariesDependOnPath: true
 Commands:
 - fluentdl
+- fluentdl-cli
 ReleaseDate: $ReleaseDate
 Installers:
 - Architecture: x64

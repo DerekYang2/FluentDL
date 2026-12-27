@@ -2,7 +2,7 @@
 
 Cross-platform headless CLI built on `FluentDL.Core` and `FluentDL.Sources`. It searches and matches tracks across Qobuz, TIDAL, Deezer, Spotify, and YouTube, reads playlists, and downloads audio files.
 
-See the [CLI documentation](https://derekyang2.github.io/FluentDL/cli/) for full installation, initial setup, and command reference.
+See the [CLI documentation](https://derekyang2.github.io/FluentDL/cli/) for full installation, initial setup, and command reference. The older `fluentdl-cli` command remains available as an alias in release archives and package installs, so existing scripts keep working.
 
 ## Install
 
@@ -21,40 +21,40 @@ Release archives bundle our minimal audio-only FFmpeg build for all six platform
 
 ## Initial setup
 
-On Windows, `fluentdl-cli` automatically reads FluentDL Desktop's saved sign-ins read-only and overlays any CLI settings on top in memory.
+On Windows, `fluentdl` automatically reads FluentDL Desktop's saved sign-ins read-only and overlays any CLI settings on top in memory.
 
 For standalone setups (macOS, Linux, WSL2, or Windows without Desktop), configure a download directory and at least one source with `config set` (use `--stdin` to keep secrets out of shell history), interactive OAuth (`auth login`), or `FLUENTDL_*` environment variables:
 
 ```bash
-fluentdl-cli config set download-dir ~/Music
-fluentdl-cli auth login tidal          # add --no-browser over SSH or WSL2
-fluentdl-cli config set deezer-arl --stdin
-fluentdl-cli check-settings
-fluentdl-cli auth status
+fluentdl config set download-dir ~/Music
+fluentdl auth login tidal          # add --no-browser over SSH or WSL2
+fluentdl config set deezer-arl --stdin
+fluentdl check-settings
+fluentdl auth status
 ```
 
 Until at least one setting is saved, unauthenticated searches (such as Deezer) still work and include a `"No FluentDL settings found..."` warning. Release builds include the TIDAL download client configuration; source builds require `FLUENTDL_TIDAL_DOWNLOAD_CLIENT_ID` or `FLUENTDL_TIDAL_DOWNLOAD_CONFIG_URL` at build time for `auth login tidal`.
 
 ## LLM fallback matching (optional)
 
-LLM fallback matching is off by default. When enabled, `fluentdl-cli` calls an OpenAI-compatible chat completions endpoint only after ISRC and standard metadata matching find no result. It applies to `match` and `download` across Qobuz, TIDAL, Deezer, Spotify, and YouTube, and never runs with `--strict-isrc`.
+LLM fallback matching is off by default. When enabled, `fluentdl` calls an OpenAI-compatible chat completions endpoint only after ISRC and standard metadata matching find no result. It applies to `match` and `download` across Qobuz, TIDAL, Deezer, Spotify, and YouTube, and never runs with `--strict-isrc`.
 
 ```bash
 # Pick a provider preset or pass a full OpenAI-compatible base URL
-fluentdl-cli config set llm-match-endpoint groq
+fluentdl config set llm-match-endpoint groq
 
 # Save the API key without putting it in shell history
-fluentdl-cli config set llm-match-api-key --stdin
+fluentdl config set llm-match-api-key --stdin
 
 # List the endpoint's available chat model IDs (JSON output)
-fluentdl-cli config models
+fluentdl config models
 
 # Set one model, or an ordered comma-separated list tried top to bottom
-fluentdl-cli config set llm-match-model "<primary-model-id>,<fallback-model-id>"
+fluentdl config set llm-match-model "<primary-model-id>,<fallback-model-id>"
 
 # Enable it and verify readiness
-fluentdl-cli config set llm-match-enabled true
-fluentdl-cli check-settings --json
+fluentdl config set llm-match-enabled true
+fluentdl check-settings --json
 ```
 
 Endpoint presets are `groq`, `gemini`, `openrouter`, `xai`, `openai`, and `ollama`. You can also pass a full base URL. Remote endpoints require HTTPS and an API key; plain HTTP is allowed only for localhost, so Ollama and LM Studio work without a key. `config set` accepts presets or base URLs; FluentDL adds `/chat/completions` when it calls the endpoint, and `config models` queries the matching `/models` path and filters out non-chat models.
@@ -62,42 +62,42 @@ Endpoint presets are `groq`, `gemini`, `openrouter`, `xai`, `openai`, and `ollam
 Optional backup provider:
 
 ```bash
-fluentdl-cli config set llm-match-fallback-endpoint gemini
-fluentdl-cli config set llm-match-fallback-api-key --stdin
-fluentdl-cli config models --fallback
-fluentdl-cli config set llm-match-fallback-model "<backup-model-id>"
+fluentdl config set llm-match-fallback-endpoint gemini
+fluentdl config set llm-match-fallback-api-key --stdin
+fluentdl config models --fallback
+fluentdl config set llm-match-fallback-model "<backup-model-id>"
 ```
 
-Models are tried in the order given, and the backup provider takes over when the primary provider fails or hits a rate limit. `check-settings --json` reports `"llmMatching": true` when LLM fallback matching is enabled and at least one provider has a valid endpoint, model, and key (a key is not required for localhost). On Windows, `fluentdl-cli` also reads FluentDL Desktop's saved LLM fallback settings read-only and overlays CLI config values on top in memory.
+Models are tried in the order given, and the backup provider takes over when the primary provider fails or hits a rate limit. `check-settings --json` reports `"llmMatching": true` when LLM fallback matching is enabled and at least one provider has a valid endpoint, model, and key (a key is not required for localhost). On Windows, `fluentdl` also reads FluentDL Desktop's saved LLM fallback settings read-only and overlays CLI config values on top in memory.
 
 Every setting has an environment variable override for a single run: `FLUENTDL_LLM_MATCH_ENABLED`, `FLUENTDL_LLM_MATCH_ENDPOINT`, `FLUENTDL_LLM_MATCH_MODEL`, `FLUENTDL_LLM_MATCH_API_KEY`, `FLUENTDL_LLM_MATCH_FALLBACK_ENDPOINT`, `FLUENTDL_LLM_MATCH_FALLBACK_MODEL`, and `FLUENTDL_LLM_MATCH_FALLBACK_API_KEY`.
 
 ## Usage
 
-Run `fluentdl-cli --help` for all options.
+Run `fluentdl --help` for all options.
 
 ```bash
 # Search and match tracks
-fluentdl-cli search "Dreams Fleetwood Mac" --sources qobuz,tidal,deezer,youtube
-fluentdl-cli match --title "Dreams" --artist "Fleetwood Mac" --isrc USWB11301111
+fluentdl search "Dreams Fleetwood Mac" --sources qobuz,tidal,deezer,youtube
+fluentdl match --title "Dreams" --artist "Fleetwood Mac" --isrc USWB11301111
 
 # Download by track, album, or playlist URL
-fluentdl-cli download "https://open.spotify.com/track/0ofHAoxe9vBkTCp2UQIavz" --out ~/Music
-fluentdl-cli download "https://open.spotify.com/album/1bt6q2SruMsBtcerNVtpZB" --out ~/Music
-fluentdl-cli download "https://open.spotify.com/playlist/37i9dQZF1DZ06evO00KN2M" --out ~/Music
+fluentdl download "https://open.spotify.com/track/0ofHAoxe9vBkTCp2UQIavz" --out ~/Music
+fluentdl download "https://open.spotify.com/album/1bt6q2SruMsBtcerNVtpZB" --out ~/Music
+fluentdl download "https://open.spotify.com/playlist/37i9dQZF1DZ06evO00KN2M" --out ~/Music
 
 # Download by title or ISRC (with optional --artist, --album)
-fluentdl-cli download --title "Dreams" --artist "Fleetwood Mac" --out ~/Music
-fluentdl-cli download --isrc USWB11301111 --out ~/Music
+fluentdl download --title "Dreams" --artist "Fleetwood Mac" --out ~/Music
+fluentdl download --isrc USWB11301111 --out ~/Music
 
 # Download a saved JSON batch file
-fluentdl-cli download --input tracks.json --out ~/Music
+fluentdl download --input tracks.json --out ~/Music
 
 # List owned playlists or export tracks from a playlist URL
-fluentdl-cli playlists list
-fluentdl-cli playlists tracks --url "https://open.spotify.com/playlist/37i9dQZF1DZ06evO00KN2M"
+fluentdl playlists list
+fluentdl playlists tracks --url "https://open.spotify.com/playlist/37i9dQZF1DZ06evO00KN2M"
 ```
 
 ## Scripting and host integration
 
-`download`, `stream`, `match`, and `playlists tracks` also accept JSON on stdin and emit JSON or JSONL on stdout for scripts, agents, and host apps (see [`SKILL.md`](./SKILL.md) for AI agent usage). On Windows, point a compatible host app at the bundled plugin manifest next to `fluentdl-cli.exe` to register the download action, playlist source, and stream providers.
+`download`, `stream`, `match`, and `playlists tracks` also accept JSON on stdin and emit JSON or JSONL on stdout for scripts, agents, and host apps (see [`SKILL.md`](./SKILL.md) for AI agent usage). On Windows, point a compatible host app at the bundled plugin manifest next to `fluentdl.exe` to register the download action, playlist source, and stream providers.

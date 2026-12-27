@@ -1,9 +1,9 @@
 ---
 title: Scripting and AI agents
-description: Parse fluentdl-cli JSON and JSONL streams, build batch JSON payloads, and use SKILL.md with AI coding agents.
+description: Parse fluentdl JSON and JSONL streams, build batch JSON payloads, and use SKILL.md with AI coding agents.
 ---
 
-`fluentdl-cli` is designed for clean scripting, automation, and AI agent workflows.
+`fluentdl` is designed for clean scripting, automation, and AI agent workflows.
 
 ## Output contract: stdout vs. stderr
 
@@ -14,7 +14,7 @@ Pipelines can parse stdout directly (for example with `jq` or Python) without fi
 
 ## Batch JSON input (`download` and `match`)
 
-Pass a JSON file with `fluentdl-cli download --input tracks.json --out ~/Music` or pipe the same JSON to stdin:
+Pass a JSON file with `fluentdl download --input tracks.json --out ~/Music` or pipe the same JSON to stdin:
 
 ```json
 {
@@ -51,13 +51,13 @@ Use `--dry-run` first when testing uncertain metadata matches or new scripts.
 
 ## Using with AI coding agents (`SKILL.md`)
 
-The repository ships an agent skill file at [`FluentDL.Cli/SKILL.md`](https://github.com/DerekYang2/FluentDL/blob/master/FluentDL.Cli/SKILL.md) that teaches AI coding agents how to run `fluentdl-cli` reliably.
+The repository ships an agent skill file at [`FluentDL.Cli/SKILL.md`](https://github.com/DerekYang2/FluentDL/blob/master/FluentDL.Cli/SKILL.md) that teaches AI coding agents how to run `fluentdl` reliably.
 
 ### How to hook up an AI agent
 
-1. Install `fluentdl-cli` on `PATH` and sign in once yourself (`fluentdl-cli auth login tidal|spotify` or `fluentdl-cli config set <key> --stdin`). Never paste tokens or passwords into an agent prompt.
-2. Copy [`FluentDL.Cli/SKILL.md`](https://github.com/DerekYang2/FluentDL/blob/master/FluentDL.Cli/SKILL.md) into your agent's skills directory (for example `~/.config/opencode/skills/fluentdl-cli/SKILL.md` or `~/.claude/skills/fluentdl-cli/SKILL.md`), or reference it in your agent instructions.
-3. Ask the agent to verify setup with `fluentdl-cli check-settings` before running searches, matches, or downloads.
+1. Install `fluentdl` on `PATH` and sign in once yourself (`fluentdl auth login tidal|spotify` or `fluentdl config set <key> --stdin`). Never paste tokens or passwords into an agent prompt.
+2. Copy [`FluentDL.Cli/SKILL.md`](https://github.com/DerekYang2/FluentDL/blob/master/FluentDL.Cli/SKILL.md) into your agent's skills directory (for example `~/.config/opencode/skills/fluentdl/SKILL.md` or `~/.claude/skills/fluentdl/SKILL.md`), or reference it in your agent instructions.
+3. Ask the agent to verify setup with `fluentdl check-settings` before running searches, matches, or downloads.
 
 `SKILL.md` guides agents through:
 
@@ -66,7 +66,7 @@ The repository ships an agent skill file at [`FluentDL.Cli/SKILL.md`](https://gi
 - Choosing `--artist` alongside `--title`, `--dry-run` before writes, and `--stdin` for credentials.
 - Understanding the YouTube lossless gate, non-overwriting upgrades, OAuth caveats, and exit codes.
 
-### Pros of using an agent with `fluentdl-cli`
+### Pros of using an agent with `fluentdl`
 
 - **Multi-step workflows from plain instructions:** An agent can export a playlist, compare matches across Qobuz, TIDAL, and Deezer, inspect `durationDeltaMs` and `matchKind`, and download only tracks that match your criteria.
 - **Better handling of tricky misses:** When a track misses by ISRC (such as cross-script artist names or remaster subtitles), an agent can inspect `search` candidates, pick the right release, and retry with a direct catalog URL or ID.
@@ -78,11 +78,11 @@ The repository ships an agent skill file at [`FluentDL.Cli/SKILL.md`](https://gi
 - **Less readable for direct human terminal use:** Output is strict JSON and JSONL, so manual runs often benefit from piping through `jq` (or using the FluentDL desktop app for browsing).
 - **Risk of unwanted downloads without guardrails:** An unchecked agent can fill disk space or download the wrong version on loose matches. Tell the agent to run `--dry-run` first or pass `--strict-isrc` for unattended runs.
 - **Service rate limits:** Automated loops over large playlists can hit Qobuz, TIDAL, Deezer, or Spotify rate limits faster than interactive browsing.
-- **Extra latency and model cost:** Routing simple one-off downloads through an agent takes more time and tokens than running `fluentdl-cli download <url>` directly.
+- **Extra latency and model cost:** Routing simple one-off downloads through an agent takes more time and tokens than running `fluentdl download <url>` directly.
 
 ## Host app integration
 
-On Windows, release archives include a plugin manifest alongside `fluentdl-cli.exe`. Point a compatible host app at that manifest to register `fluentdl-cli` as a download action, playlist source, and stream provider.
+On Windows, release archives include a plugin manifest alongside `fluentdl.exe`. Point a compatible host app at that manifest to register `fluentdl` as a download action, playlist source, and stream provider.
 
 ## Passing values that start with `-`
 

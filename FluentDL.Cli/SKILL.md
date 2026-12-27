@@ -1,15 +1,15 @@
 ---
-name: fluentdl-cli
-description: Search, match, inspect playlists, and download lossless or MP3 audio across Qobuz, TIDAL, Deezer, Spotify, and YouTube using fluentdl-cli.
+name: fluentdl
+description: Search, match, inspect playlists, and download lossless or MP3 audio across Qobuz, TIDAL, Deezer, Spotify, and YouTube using fluentdl.
 ---
 
-# fluentdl-cli
+# fluentdl
 
-Use `fluentdl-cli` to search catalogs, match tracks across music services, export playlist tracklists, and download audio files (lossless FLAC or MP3).
+Use `fluentdl` to search catalogs, match tracks across music services, export playlist tracklists, and download audio files (lossless FLAC or MP3).
 
 ## Output format (pass `--json` for machine parsing)
 
-By default (`auto`), `fluentdl-cli` prints formatted tables and progress lines when stdout is an interactive terminal (TTY) and emits strict JSON / JSONL when stdout is piped or redirected.
+By default (`auto`), `fluentdl` prints formatted tables and progress lines when stdout is an interactive terminal (TTY) and emits strict JSON / JSONL when stdout is piped or redirected.
 
 - **Always pass `--json`** (or set `FLUENTDL_OUTPUT=json`) whenever you parse stdout programmatically, especially inside PTY-backed agent shells where stdout can appear interactive.
 - Pass `--pretty` only when a user explicitly asks for human-readable terminal tables or progress output.
@@ -20,8 +20,8 @@ By default (`auto`), `fluentdl-cli` prints formatted tables and progress lines w
 Before running searches or downloads, inspect configured sources and FFmpeg availability without exposing secrets:
 
 ```bash
-fluentdl-cli check-settings --json
-fluentdl-cli auth status --json
+fluentdl check-settings --json
+fluentdl auth status --json
 ```
 
 - `sources.qobuz`, `sources.tidal`, `sources.deezer`, `sources.spotify`, `sources.spotifyUser`, `ffmpegAvailable`, and `llmMatching` report what is ready.
@@ -29,22 +29,22 @@ fluentdl-cli auth status --json
 
 ## Sign-in and configuration
 
-On Windows, `fluentdl-cli` reads FluentDL Desktop's saved sign-ins read-only and overlays any CLI settings in memory. Standalone setups use `config set`, `auth login`, or `FLUENTDL_*` environment variables:
+On Windows, `fluentdl` reads FluentDL Desktop's saved sign-ins read-only and overlays any CLI settings in memory. Standalone setups use `config set`, `auth login`, or `FLUENTDL_*` environment variables:
 
 ```bash
 # Save API keys or tokens (use --stdin so secrets stay out of shell history)
-fluentdl-cli config set deezer-arl --stdin
-fluentdl-cli config set qobuz-user-id <id>
-fluentdl-cli config set qobuz-auth-token --stdin
-fluentdl-cli config set download-dir ~/Music
+fluentdl config set deezer-arl --stdin
+fluentdl config set qobuz-user-id <id>
+fluentdl config set qobuz-auth-token --stdin
+fluentdl config set download-dir ~/Music
 
 # Interactive OAuth sign-in for TIDAL downloads or Spotify private playlists
-fluentdl-cli auth login tidal --no-browser
-fluentdl-cli auth login spotify --no-browser
+fluentdl auth login tidal --no-browser
+fluentdl auth login spotify --no-browser
 
 # Inspect non-secret settings and boolean secret flags
-fluentdl-cli config show --json
-fluentdl-cli config path --json
+fluentdl config show --json
+fluentdl config path --json
 ```
 
 Supported environment overrides (applied read-only for one run):
@@ -55,12 +55,12 @@ Supported environment overrides (applied read-only for one run):
 LLM fallback matching is off by default and runs only when ISRC and standard metadata matching find no result. It never runs with `--strict-isrc`. Configure it with `config set` or `FLUENTDL_LLM_MATCH_*` environment variables:
 
 ```bash
-fluentdl-cli config set llm-match-endpoint groq
-fluentdl-cli config set llm-match-api-key --stdin
-fluentdl-cli config models
-fluentdl-cli config set llm-match-model "<primary-model-id>,<fallback-model-id>"
-fluentdl-cli config set llm-match-enabled true
-fluentdl-cli check-settings --json
+fluentdl config set llm-match-endpoint groq
+fluentdl config set llm-match-api-key --stdin
+fluentdl config models
+fluentdl config set llm-match-model "<primary-model-id>,<fallback-model-id>"
+fluentdl config set llm-match-enabled true
+fluentdl check-settings --json
 ```
 
 - Endpoint presets: `groq`, `gemini`, `openrouter`, `xai`, `openai`, `ollama`, or a full OpenAI-compatible base URL.
@@ -74,21 +74,21 @@ fluentdl-cli check-settings --json
 
 ```bash
 # Free-text or structured search (JSON output)
-fluentdl-cli search "Dreams Fleetwood Mac" --sources qobuz,tidal,deezer,youtube --limit 5 --json
-fluentdl-cli search --title "Dreams" --artist "Fleetwood Mac" --sources qobuz,tidal,deezer --json
+fluentdl search "Dreams Fleetwood Mac" --sources qobuz,tidal,deezer,youtube --limit 5 --json
+fluentdl search --title "Dreams" --artist "Fleetwood Mac" --sources qobuz,tidal,deezer --json
 
 # Match one track across sources (returns per-source match quality, IDs, URLs, duration delta)
-fluentdl-cli match --title "Dreams" --artist "Fleetwood Mac" --isrc USWB11301111 --sources qobuz,tidal,deezer,youtube --json
+fluentdl match --title "Dreams" --artist "Fleetwood Mac" --isrc USWB11301111 --sources qobuz,tidal,deezer,youtube --json
 ```
 
 ## Playlists
 
 ```bash
 # List owned playlists across signed-in accounts
-fluentdl-cli playlists list --sources spotify,tidal,qobuz,deezer --json
+fluentdl playlists list --sources spotify,tidal,qobuz,deezer --json
 
 # Fetch all tracks from a public or owned playlist URL (JSON, or add --jsonl to stream)
-fluentdl-cli playlists tracks --url "https://open.spotify.com/playlist/37i9dQZF1DZ06evO00KN2M" --json
+fluentdl playlists tracks --url "https://open.spotify.com/playlist/37i9dQZF1DZ06evO00KN2M" --json
 ```
 
 ## Downloading tracks, albums, and playlists
@@ -97,16 +97,16 @@ With `--json` (or when stdout is piped), `download` emits one JSONL event per li
 
 ```bash
 # Direct URLs (Spotify, TIDAL, Qobuz, Deezer, or YouTube tracks, albums, or playlists)
-fluentdl-cli download "https://open.spotify.com/track/0ofHAoxe9vBkTCp2UQIavz" --out ~/Music --json
-fluentdl-cli download "https://open.spotify.com/album/1bt6q2SruMsBtcerNVtpZB" --out ~/Music --json
-fluentdl-cli download "https://open.spotify.com/playlist/37i9dQZF1DZ06evO00KN2M" --out ~/Music --json
+fluentdl download "https://open.spotify.com/track/0ofHAoxe9vBkTCp2UQIavz" --out ~/Music --json
+fluentdl download "https://open.spotify.com/album/1bt6q2SruMsBtcerNVtpZB" --out ~/Music --json
+fluentdl download "https://open.spotify.com/playlist/37i9dQZF1DZ06evO00KN2M" --out ~/Music --json
 
 # By track metadata or ISRC (include --artist with --title for TIDAL/Deezer matching)
-fluentdl-cli download --title "Dreams" --artist "Fleetwood Mac" --out ~/Music --json
-fluentdl-cli download --isrc USWB11301111 --out ~/Music --json
+fluentdl download --title "Dreams" --artist "Fleetwood Mac" --out ~/Music --json
+fluentdl download --isrc USWB11301111 --out ~/Music --json
 
 # Batch download from a JSON file or stdin
-fluentdl-cli download --input tracks.json --out ~/Music --json
+fluentdl download --input tracks.json --out ~/Music --json
 ```
 
 ### Quality and fallback flags
@@ -155,15 +155,15 @@ fluentdl-cli download --input tracks.json --out ~/Music --json
 Do not blindly run `download <playlist-url>` when accuracy matters or when tracks may be missing on lossless services. Export, match, triage, and rescue in stages:
 
 1. **Check which download sources are signed in first:**
-   Run `fluentdl-cli check-settings` and only pass configured sources (`sources.qobuz`, `sources.tidal`, `sources.deezer` = `true`) to `download --sources`. Searching and matching still work on public catalogs even when a source is not signed in.
+   Run `fluentdl check-settings` and only pass configured sources (`sources.qobuz`, `sources.tidal`, `sources.deezer` = `true`) to `download --sources`. Searching and matching still work on public catalogs even when a source is not signed in.
 2. **Export the playlist and inspect `incomplete`:**
    ```bash
-   fluentdl-cli playlists tracks --url "https://open.spotify.com/playlist/37i9dQZF1DZ06evO00KN2M" > playlist.json
+   fluentdl playlists tracks --url "https://open.spotify.com/playlist/37i9dQZF1DZ06evO00KN2M" > playlist.json
    ```
    Check `incomplete`: if `true`, a page failed partway through, so inform the user that the track list is partial.
 3. **Run `match` across lossless sources directly from the exported JSON** (`match` accepts `{ "tracks": [...] }` on stdin):
    ```bash
-   fluentdl-cli match --sources qobuz,tidal,deezer < playlist.json > matches.json
+   fluentdl match --sources qobuz,tidal,deezer < playlist.json > matches.json
    ```
 4. **Triage each item by `matchKind` and `durationDeltaMs`:**
    - **Green (`matchKind == "exact"`):** exact ISRC or native ID match. Safe to download from that source.
@@ -173,17 +173,17 @@ Do not blindly run `download <playlist-url>` when accuracy matters or when track
 5. **Rescue red and bad-yellow tracks:**
    - **First, broaden lossless search with cleaned metadata.** Strip noisy title suffixes like `(2004 Remaster)`, `(Deluxe)`, or `(feat. ...)` and run free-text or structured `search`:
      ```bash
-     fluentdl-cli search --title "Dreams" --artist "Fleetwood Mac" --sources qobuz,tidal,deezer --limit 10
-     fluentdl-cli search "Dreams Fleetwood Mac" --sources qobuz,tidal,deezer --limit 10
+     fluentdl search --title "Dreams" --artist "Fleetwood Mac" --sources qobuz,tidal,deezer --limit 10
+     fluentdl search "Dreams Fleetwood Mac" --sources qobuz,tidal,deezer --limit 10
      ```
      If a valid lossless track appears, pin it by its returned `url` (direct `download "<url>"`) or put its `qobuzId` / `tidalId` / `deezerId` into a batch JSON file so `download` uses that exact track without fuzzy re-matching.
    - **Second, fall back to YouTube cleanly when no lossless copy exists** (unreleased tracks, live sessions, remixes, region-locked tracks):
      ```bash
-     fluentdl-cli search "Dreams Fleetwood Mac" --sources youtube --limit 10
+     fluentdl search "Dreams Fleetwood Mac" --sources youtube --limit 10
      ```
      Pick a candidate whose `durationMs` is close to the original and whose title is not a cover, lyric video, nightcore/sped-up edit, or short. Put **both** `youtubeId` and the original `metadataUrl` (Spotify/TIDAL/Qobuz/Deezer track URL) into a batch JSON file and run:
      ```bash
-     fluentdl-cli download --input fallback.json --sources youtube --allow-lossy --out ~/Music
+     fluentdl download --input fallback.json --sources youtube --allow-lossy --out ~/Music
      ```
      Pinning `youtubeId` guarantees the exact video is used; `metadataUrl` writes clean catalog tags and square cover art instead of YouTube video titles/thumbnails, and keeps the YouTube URL in tags so a later lossless download can automatically upgrade the file.
 6. **Verify before writing, then parse every JSONL line:**
@@ -198,12 +198,12 @@ Do not blindly run `download <playlist-url>` when accuracy matters or when track
 
 ### 3. Upgrading earlier YouTube fallbacks to lossless
 
-If a user's folder has older YouTube fallback files (tagged with their YouTube URL by `fluentdl-cli`), running `download` later with `--sources qobuz,tidal,deezer` automatically replaces those YouTube files once a lossless match succeeds, while leaving existing lossless files untouched.
+If a user's folder has older YouTube fallback files (tagged with their YouTube URL by `fluentdl`), running `download` later with `--sources qobuz,tidal,deezer` automatically replaces those YouTube files once a lossless match succeeds, while leaving existing lossless files untouched.
 
 ## Caveats and notes
 
 - **stdout vs. stderr:** With `--json` (or when stdout is piped), stdout emits only structured JSON or JSONL so pipelines can parse it cleanly. On an interactive terminal, stdout shows formatted tables and progress unless `--json` is passed. Prompts, token-rotation warnings, and diagnostics always write to stderr.
-- **Existing files are not overwritten:** `fluentdl-cli` forces `overwrite = false` in memory even if FluentDL Desktop has overwrite enabled. Existing tracks report `"Already on disk"` and are skipped. The only automatic replacement is upgrading a previous YouTube fallback file (identified by its embedded YouTube URL tag) when a lossless Qobuz, TIDAL, or Deezer download succeeds.
+- **Existing files are not overwritten:** `fluentdl` forces `overwrite = false` in memory even if FluentDL Desktop has overwrite enabled. Existing tracks report `"Already on disk"` and are skipped. The only automatic replacement is upgrading a previous YouTube fallback file (identified by its embedded YouTube URL tag) when a lossless Qobuz, TIDAL, or Deezer download succeeds.
 - **Spotify is metadata-only:** Spotify is not a download backend. Passing a Spotify track, album, or playlist URL resolves track metadata and ISRCs from Spotify, then downloads from `--sources` (default `qobuz,tidal,deezer`).
 - **Include `--artist` with `--title`:** TIDAL and Deezer require an artist match and reject title-only queries when `--isrc` is absent. Pass `--artist` alongside `--title`, or use `--isrc` or a direct URL.
 - **YouTube lossless gate and encoding:** Under default `--quality lossless`, YouTube is skipped unless you pass `--allow-lossy`, set `--sources youtube` alone, or pass a direct YouTube URL without excluding `youtube` in `--sources`. YouTube FLAC output is encoded as 16-bit / 48 kHz (`-sample_fmt s16`) with the YouTube URL preserved in tags for later lossless upgrades.

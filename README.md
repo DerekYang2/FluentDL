@@ -111,7 +111,7 @@ To update, use **Settings > About > App updates** inside FluentDL, the Microsoft
 
 ## FluentDL CLI
 
-`fluentdl-cli` is a standalone, cross-platform headless CLI for **Windows, macOS, and Linux** (x64 and ARM64) that searches, matches, inspects playlists, and downloads audio with JSON and JSONL output.
+`fluentdl` is a standalone, cross-platform headless CLI for **Windows, macOS, and Linux** (x64 and ARM64) that searches, matches, inspects playlists, and downloads audio with JSON and JSONL output.
 
 - **Homebrew (macOS and Linux):**
   ```bash
@@ -127,7 +127,7 @@ See the [CLI documentation](https://derekyang2.github.io/FluentDL/cli/) for init
 > [!NOTE]  
 > Streaming services occasionally change their APIs, which can break sign-in. Check the [Issues](https://github.com/DerekYang2/FluentDL/issues) page for known problems, and report new ones.
 
-Searching, matching, and all local tools work without an account. Some features need you to sign in to a service in Settings (or via `fluentdl-cli auth login` / `config set`):
+Searching, matching, and all local tools work without an account. Some features need you to sign in to a service in Settings (or via `fluentdl auth login` / `config set`):
 
 - Downloads from Deezer, Qobuz, and TIDAL. YouTube needs no account. Your account type sets the available quality.
 - Private playlists, and uploading playlists.
@@ -140,7 +140,7 @@ See the [Services documentation](https://derekyang2.github.io/FluentDL/services/
 
 Only needed for developers who wish to customize source code.
 
-To build and run FluentDL or `fluentdl-cli` from source, see [Building from source](https://derekyang2.github.io/FluentDL/development/).
+To build and run FluentDL or `fluentdl` from source, see [Building from source](https://derekyang2.github.io/FluentDL/development/).
 
 ## License
 

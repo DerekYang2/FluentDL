@@ -195,12 +195,14 @@ jobs:
         run: |
           dir="$RUNNER_TEMP/publish/$NAME"
           exe=fluentdl
+          alias=fluentdl-cli
           ffmpeg_rel="Assets/ffmpeg/bin/ffmpeg"
           if [[ "$RID" == win-* ]]; then
             exe=fluentdl.exe
+            alias=fluentdl-cli.exe
             ffmpeg_rel="Assets/ffmpeg/bin/ffmpeg.exe"
           fi
-          required=("$exe" hydrate-plugin.json "$ffmpeg_rel")
+          required=("$exe" "$alias" hydrate-plugin.json "$ffmpeg_rel")
           for file in "${required[@]}"; do
             if [[ ! -f "$dir/$file" ]]; then
               echo "::error::$file is missing from the $RID build."
@@ -208,9 +210,9 @@ jobs:
             fi
           done
           if [[ "$RID" != win-* ]]; then
-            chmod +x "$dir/$exe" "$dir/$ffmpeg_rel"
-            if [[ ! -x "$dir/$exe" || ! -x "$dir/$ffmpeg_rel" ]]; then
-              echo "::error::$exe or $ffmpeg_rel is not executable in the $RID build."
+            chmod +x "$dir/$exe" "$dir/$alias" "$dir/$ffmpeg_rel"
+            if [[ ! -x "$dir/$exe" || ! -x "$dir/$alias" || ! -x "$dir/$ffmpeg_rel" ]]; then
+              echo "::error::$exe, $alias or $ffmpeg_rel is not executable in the $RID build."
               exit 1
             fi
           fi
@@ -224,7 +226,8 @@ jobs:
         run: |
           dir="$RUNNER_TEMP/publish/$NAME"
           exe="$dir/fluentdl"
-          if [[ "$RID" == win-* ]]; then exe="$dir/fluentdl.exe"; fi
+          alias="$dir/fluentdl-cli"
+          if [[ "$RID" == win-* ]]; then exe="$dir/fluentdl.exe"; alias="$dir/fluentdl-cli.exe"; fi
           if [[ "$RID" == osx-x64 ]] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
             echo "::notice::Rosetta isn't installed on this runner, so the osx-x64 build wasn't started."
             exit 0
@@ -234,6 +237,8 @@ jobs:
           echo '{}' > "$FLUENTDL_SETTINGS_PATH"
           "$exe" --help > "$RUNNER_TEMP/help.txt"
           grep -q 'fluentdl config set' "$RUNNER_TEMP/help.txt"
+          "$alias" --help > "$RUNNER_TEMP/alias-help.txt"
+          grep -q 'fluentdl config set' "$RUNNER_TEMP/alias-help.txt"
           if [[ "$RID" == win-* ]]; then
             "$exe" check-settings | tee "$RUNNER_TEMP/check.json"
           else
@@ -250,8 +255,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/dist"
           cd "$RUNNER_TEMP/publish"
           if [[ "$ARCHIVE" == zip ]]; then
-            # fluentdl.exe sits at the ZIP's root, where the winget manifest expects it. .NET writes the entries
-            # with forward slashes, which every unzip tool reads.
+            # fluentdl.exe and its fluentdl-cli.exe alias sit at the ZIP's root, where the winget manifest expects
+            # them. .NET writes the entries with forward slashes, which every unzip tool reads.
             pwsh -NoProfile -Command "Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::CreateFromDirectory('$NAME', '$RUNNER_TEMP/dist/$NAME.zip', [System.IO.Compression.CompressionLevel]::Optimal, \$false)"
           else
             COPYFILE_DISABLE=1 tar -czf "$RUNNER_TEMP/dist/$NAME.tar.gz" "$NAME"
