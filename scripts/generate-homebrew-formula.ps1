@@ -79,7 +79,8 @@ class FluentdlCli < Formula
 
   def install
     libexec.install Dir["*"]
-    chmod 0755, libexec/"fluentdl", libexec/"fluentdl-cli"
+    chmod 0755, libexec/"fluentdl"
+    chmod 0755, libexec/"fluentdl-cli"
     ffmpeg = libexec/"Assets/ffmpeg/bin/ffmpeg"
     chmod 0755, ffmpeg if ffmpeg.exist?
     bin.write_exec_script libexec/"fluentdl"
